@@ -577,8 +577,9 @@ function buildInvoice_(s, number, job, billed, tz) {
   body.setMarginTop(54).setMarginBottom(54).setMarginLeft(60).setMarginRight(60);
   var money = function (n) { return '$' + (Math.round(n * 100) / 100).toFixed(2); };
 
-  body.getChild(0).asParagraph().setText(String(s['Business name'] || 'Lucky Catalog 8'))
-    .setHeading(DocumentApp.ParagraphHeading.TITLE);
+  var head = body.getChild(0).asParagraph();
+  head.setText(String(s['Business name'] || 'Lucky Catalog 8'));
+  head.setHeading(DocumentApp.ParagraphHeading.TITLE);
   [s['Address line 1'], s['Address line 2'], s['Email'], s['Phone']].forEach(function (line) {
     if (line) body.appendParagraph(String(line));
   });
