@@ -514,7 +514,7 @@ export default function App() {
         </div>
       ) : (
         <div className="flex flex-1 gap-3 overflow-hidden px-4 pt-3">
-          <aside className="plate pegboard flex w-[262px] shrink-0 flex-col items-center justify-center pb-2">
+          <aside className="plate pegboard flex w-[262px] shrink-0 flex-col items-center justify-center overflow-hidden pb-2">
             <Mascot mood={mood} line={line} />
           </aside>
 

@@ -1,5 +1,9 @@
 # Jobo
 
+## 0.3.1
+
+Keep the finger-gun spark inside the mascot panel.
+
 ## 0.3.0
 
 Renamed to Jobo. New cute industrial look with the Lucky Catalog 8 star mascot. Selected rows keep the same text size. Mark jobs done or delete them (with all their hours) right on the device.

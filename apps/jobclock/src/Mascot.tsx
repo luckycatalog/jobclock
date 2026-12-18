@@ -50,7 +50,7 @@ export default function Mascot({ mood, line, scale = 3 }: { mood: Mood; line: st
           style={{ width: w, height: h }}
         />
         {(mood === 'working' || mood === 'happy') && pew > 0 && (
-          <div key={pew} className="pew pointer-events-none absolute" style={{ left: w * 0.97, top: h * 0.4 }}>
+          <div key={pew} className="pew pointer-events-none absolute" style={{ left: w * 0.84, top: h * 0.33 }}>
             <span className="block h-[10px] w-[10px] rotate-45 bg-hazard" />
             <span className="absolute left-[14px] top-[-6px] text-[12px] font-bold text-hazard">PEW</span>
           </div>
