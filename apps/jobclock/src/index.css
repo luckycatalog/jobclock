@@ -14,20 +14,25 @@
   src: url("./fonts/Silkscreen-700.woff2") format("woff2");
 }
 
+/* colours are pushed brighter than usual: the car thing's panel washes out at an angle */
 @theme {
-  --color-bg: #111315;
+  --color-bg: #0e1012;
   --color-panel: #1a1d21;
-  --color-panel-2: #22262b;
-  --color-edge: #31363d;
-  --color-rivet: #454c55;
-  --color-fg: #ebe6da;
-  --color-muted: #8d9199;
-  --color-dim: #5d6168;
-  --color-hazard: #f5b82e;
-  --color-hazard-ink: #1a1506;
-  --color-ok: #74d283;
-  --color-warn: #f5b82e;
-  --color-bad: #ea5a43;
+  --color-panel-2: #2a2f35;
+  --color-edge: #3b424a;
+  --color-rivet: #5a626c;
+  --color-fg: #f4efe4;
+  --color-muted: #c4c8ce;
+  --color-dim: #9aa0a8;
+  --color-hazard: #ffc23a;
+  --color-hazard-ink: #171204;
+  --color-ok: #3ee06a;
+  --color-ok-deep: #0f5a2a;
+  --color-warn: #ffc23a;
+  --color-warn-deep: #6a4a06;
+  --color-bad: #ff5a42;
+  --color-bad-deep: #5e1a12;
+  --color-idle-deep: #1d2228;
 
   --font-pixel: "Silkscreen", ui-monospace, monospace;
 }
@@ -61,19 +66,17 @@
 /* a riveted steel plate */
 .plate {
   position: relative;
-  background: var(--color-panel);
-  border: 2px solid var(--color-edge);
-  box-shadow: inset 0 -3px 0 #0c0d0f;
+  border: 3px solid var(--color-edge);
+  box-shadow: inset 0 -4px 0 #08090a;
 }
 .plate::before,
 .plate::after {
   content: "";
   position: absolute;
   top: 6px;
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
   background: var(--color-rivet);
-  box-shadow: 0 calc(100% + 0px) 0 transparent;
 }
 .plate::before {
   left: 6px;
@@ -83,14 +86,13 @@
 }
 
 .pegboard {
-  background-color: #191c20;
-  background-image: radial-gradient(#2a2f35 1.6px, transparent 1.7px);
+  background-image: radial-gradient(rgba(255, 255, 255, 0.13) 1.8px, transparent 1.9px);
   background-size: 16px 16px;
   background-position: 4px 4px;
 }
 
 .hazard {
-  background: repeating-linear-gradient(-45deg, var(--color-hazard) 0 8px, #111315 8px 16px);
+  background: repeating-linear-gradient(-45deg, var(--color-hazard) 0 10px, var(--color-bg) 10px 20px);
 }
 
 @keyframes bob {
@@ -103,24 +105,55 @@
   }
 }
 .bob {
-  animation: bob 1.2s steps(2, jump-none) infinite;
-}
-.bob-fast {
-  animation: bob 0.5s steps(2, jump-none) infinite;
+  animation: bob 1.4s steps(2, jump-none) infinite;
 }
 
-@keyframes pew {
-  0% {
-    opacity: 1;
-    transform: translateX(0) scale(1);
-  }
+/* little celebratory hops */
+@keyframes hop {
+  0%,
+  60%,
   100% {
-    opacity: 0;
-    transform: translateX(12px) scale(1.3);
+    transform: translateY(0);
+  }
+  20% {
+    transform: translateY(-14px);
+  }
+  40% {
+    transform: translateY(-4px);
   }
 }
-.pew {
-  animation: pew 0.6s steps(4) forwards;
+.hop {
+  animation: hop 0.7s steps(5) infinite;
+}
+
+@keyframes breathe {
+  0%,
+  100% {
+    transform: translateY(2px) scaleY(1);
+  }
+  50% {
+    transform: translateY(4px) scaleY(0.97);
+  }
+}
+.breathe {
+  transform-origin: 50% 100%;
+  animation: breathe 2.8s steps(4) infinite;
+}
+
+@keyframes shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-3px);
+  }
+  75% {
+    transform: translateX(3px);
+  }
+}
+.shake {
+  animation: shake 0.3s steps(2) infinite;
 }
 
 @keyframes zz {
@@ -133,7 +166,7 @@
   }
   100% {
     opacity: 0;
-    transform: translate(14px, -26px);
+    transform: translate(16px, -30px);
   }
 }
 .zz {
@@ -151,13 +184,11 @@
 
 @media (prefers-reduced-motion: reduce) {
   .bob,
-  .bob-fast,
+  .hop,
+  .breathe,
+  .shake,
   .zz,
   .blink-dot {
     animation: none;
-  }
-  .pew {
-    animation: none;
-    opacity: 0;
   }
 }

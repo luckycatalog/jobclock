@@ -50,7 +50,6 @@ interface MenuItem {
   label: string;
   detail?: string;
   tone?: 'normal' | 'accent' | 'danger' | 'quiet';
-  gapBefore?: boolean;
 }
 
 const DIM_AFTER_MS = 60_000;
@@ -476,174 +475,191 @@ export default function App() {
     line = cheering;
     if (mood === 'idle') mood = 'happy';
   }
+  if (screen === 'jobs' && !cheering && !pending) line = allJobs.length ? 'PICK A JOB!' : 'ADD A JOB!';
 
   const step = screen === 'jobs' || screen === 'keyboard' ? 0 : screen === 'tasks' || screen === 'confirm' ? 1 : 2;
+  // one colour for the whole state, big enough to read across the shop
+  const state: 'running' | 'paused' | 'danger' | 'idle' =
+    screen === 'timer' ? (paused ? 'paused' : 'running') : screen === 'confirm' && confirm?.action === 'delete' ? 'danger' : 'idle';
+  const deep = { running: 'bg-ok-deep', paused: 'bg-warn-deep', danger: 'bg-bad-deep', idle: 'bg-idle-deep' }[state];
+  const bright = { running: 'bg-ok', paused: 'bg-warn', danger: 'bg-bad', idle: 'bg-panel-2' }[state];
+  const banner = { running: 'RUNNING', paused: 'PAUSED', danger: 'CAREFUL', idle: 'READY' }[state];
 
   return (
-    <div className="relative flex h-[480px] w-[800px] flex-col bg-bg">
-      <header className="flex h-[40px] items-center justify-between px-5">
-        <div className="flex items-baseline gap-3">
-          <span className="text-[20px] font-bold tracking-wide text-hazard">JOBO</span>
-          <span className="text-[11px] text-dim">LUCKY CATALOG 8</span>
+    <div className="relative h-[480px] w-[800px] bg-bg">
+      {/* the knob sits over the top right of the screen, so that strip only carries the state colour */}
+      <div className={`absolute right-0 top-0 h-[434px] w-[100px] ${deep}`}>
+        <div className={`absolute bottom-0 left-0 right-0 flex h-[96px] flex-col items-center justify-center gap-1 ${bright}`}>
+          <span className={`h-[14px] w-[14px] ${state === 'running' ? 'blink-dot bg-bg' : 'bg-bg'}`} />
+          <span className={`text-[15px] font-bold ${state === 'idle' ? 'text-fg' : 'text-bg'}`}>{banner}</span>
         </div>
-        <div className={`flex items-center gap-2 text-[11px] ${statusOk ? 'text-muted' : 'text-bad'}`}>
-          {queue.length > 0 && <span className="bg-panel-2 px-1.5 py-0.5 text-hazard">{queue.length} WAITING</span>}
-          <span className={`inline-block h-[8px] w-[8px] ${statusOk ? 'bg-ok' : 'blink-dot bg-bad'}`} />
-          <span className="max-w-[300px] truncate uppercase">{status}</span>
-        </div>
-      </header>
-      <div className="hazard h-[4px]" />
+      </div>
 
-      {screen === 'keyboard' ? (
-        <div className="flex flex-1 flex-col px-5 pb-3 pt-2">
-          <p className="text-[14px] font-bold text-hazard">NEW JOB</p>
-          <Keyboard
-            value={draft}
-            onChange={update => {
-              setDraft(v => {
-                const next = update(v);
-                ref.current.draft = next;
-                return next;
-              });
-              setDraftError('');
-            }}
-            onSave={saveDraft}
-            onCancel={cancelDraft}
-            error={draftError}
-          />
-        </div>
-      ) : (
-        <div className="flex flex-1 gap-3 overflow-hidden px-4 pt-3">
-          <aside className="plate pegboard flex w-[262px] shrink-0 flex-col items-center justify-center overflow-hidden pb-2">
-            <Mascot mood={mood} line={line} />
-          </aside>
-
-          <main className="plate flex flex-1 flex-col overflow-hidden px-4 pb-2 pt-3">
-            {screen === 'jobs' && (
-              <>
-                <Title text="Jobs" sub={allJobs.length ? `${allJobs.length} ACTIVE` : 'NONE YET'} />
-                <Menu
-                  items={rows.map(r => ({
-                    label: r.name,
-                    detail: r.kind === 'new' ? undefined : formatHours(totalFor(r.name)),
-                    tone: r.kind === 'new' ? 'accent' : r.kind === 'shop' ? 'quiet' : 'normal',
-                  }))}
-                  index={safeIndex}
-                  onPick={openJob}
-                />
-              </>
-            )}
-
-            {screen === 'tasks' && (
-              <>
-                <Title text={row.name} sub={rowKind === 'shop' ? 'NOT BILLED' : formatHours(totalFor(row.name))} />
-                <Menu
-                  items={taskMenu.map(t => ({
-                    label: t,
-                    tone: t === DELETE_JOB ? 'danger' : t === MARK_DONE ? 'accent' : 'normal',
-                    gapBefore: t === MARK_DONE,
-                  }))}
-                  index={taskIndex}
-                  onPick={i => {
-                    setTaskIndex(i);
-                    pickTask(i);
-                  }}
-                />
-              </>
-            )}
-
-            {screen === 'confirm' && confirm && (
-              <>
-                <Title text={confirm.action === 'delete' ? 'Delete job?' : 'Mark done?'} sub={confirm.job.toUpperCase()} />
-                <p className="mb-3 mt-1 text-[13px] leading-snug text-muted">
-                  {confirm.action === 'delete'
-                    ? `ALL ${formatHours(totalFor(confirm.job)).toUpperCase()} LOGGED ON THIS JOB WILL BE ERASED FROM THE SHEET. THIS CAN'T BE UNDONE.`
-                    : 'IT LEAVES THE LIST AND GETS AN INVOICE DRAFT ON MONDAY. ITS HOURS STAY IN THE SHEET.'}
-                </p>
-                <Menu
-                  items={[
-                    { label: confirm.action === 'delete' ? 'Keep it' : 'Not yet', tone: 'normal' },
-                    {
-                      label: confirm.action === 'delete' ? 'Delete forever' : 'Mark done',
-                      tone: confirm.action === 'delete' ? 'danger' : 'accent',
-                    },
-                  ]}
-                  index={confirmIndex}
-                  onPick={i => {
-                    setConfirmIndex(i);
-                    runConfirm(i);
-                  }}
-                />
-              </>
-            )}
-
-            {screen === 'timer' && session && (
-              <div className="flex flex-1 flex-col">
-                <Title text={session.job} sub={session.kind === 'shop' ? 'SHOP · NOT BILLED' : 'ON THE CLOCK'} />
-                <div className="mt-1 flex items-center gap-3">
-                  <span className="bg-hazard px-2 py-0.5 text-[15px] font-bold text-hazard-ink">{session.task.toUpperCase()}</span>
-                  <span className={`flex items-center gap-1.5 text-[13px] font-bold ${paused ? 'text-warn' : 'text-ok'}`}>
-                    <span className={`inline-block h-[9px] w-[9px] ${paused ? 'bg-warn' : 'blink-dot bg-ok'}`} />
-                    {paused ? 'PAUSED' : 'RUNNING'}
-                  </span>
-                </div>
-                <p className="mt-4 text-[60px] font-bold leading-none tabular-nums">{formatClock(elapsedMs(session, now))}</p>
-                <HourMeter ms={elapsedMs(session, now)} />
-                <p className="mt-auto pb-1 text-[13px] text-muted">
-                  {session.kind === 'shop' ? 'SHOP TOTAL' : 'JOB TOTAL'}{' '}
-                  <span className="text-fg">{formatHours(totalFor(session.job)).toUpperCase()}</span>
-                </p>
-              </div>
-            )}
-
-            {pending && (screen === 'tasks' || screen === 'jobs') && (
-              <div className="mb-1 mt-2 border-2 border-hazard bg-[#2a2310] px-3 py-1.5 text-[12px] leading-snug">
-                STOPPED {pending.session.task.toUpperCase()} AT {formatClock(pending.session.accumulatedMs)} · PICK IT AGAIN IN{' '}
-                {Math.max(0, Math.ceil((GRACE_MS - (now - pending.leftAt)) / 1000))}S TO RESUME
-              </div>
-            )}
-          </main>
-        </div>
-      )}
-
-      {screen !== 'keyboard' && (
-        <footer className="mt-3 flex h-[38px] items-stretch border-t-2 border-edge bg-panel text-[12px]">
-          {['Jobs', 'Task', 'Clock'].map((t, i) => (
-            <div
-              key={t}
-              className={`flex flex-1 items-center justify-center gap-2 ${i === step ? 'border-t-4 border-hazard text-hazard' : 'text-dim'}`}
-            >
-              <span>{i + 1}</span>
-              <span className="font-bold uppercase">{t}</span>
-            </div>
-          ))}
-          <div className="flex flex-[1.6] items-center justify-center text-dim">
-            {screen === 'timer' ? 'PRESS: PAUSE · BACK: STOP' : 'TURN: MOVE · PRESS: PICK'}
+      <div className="absolute left-0 top-0 flex h-[434px] w-[700px] flex-col">
+        <header className="flex h-[46px] items-center justify-between pl-4 pr-3">
+          <div className="flex items-baseline gap-3">
+            <span className="text-[26px] font-bold tracking-wide text-hazard">JOBO</span>
+            <span className="text-[14px] text-dim">LUCKY CATALOG 8</span>
           </div>
-        </footer>
-      )}
+          <div className={`flex items-center gap-2 text-[14px] ${statusOk ? 'text-muted' : 'text-bad'}`}>
+            {queue.length > 0 && <span className="bg-panel-2 px-2 py-0.5 text-hazard">{queue.length} WAITING</span>}
+            <span className={`inline-block h-[10px] w-[10px] ${statusOk ? 'bg-ok' : 'blink-dot bg-bad'}`} />
+            <span className="max-w-[230px] truncate uppercase">{status}</span>
+          </div>
+        </header>
+        <div className="hazard h-[5px]" />
 
-      {dimmed && <div className="pointer-events-none absolute inset-0 bg-black/45" />}
+        {screen === 'keyboard' ? (
+          <div className="flex flex-1 flex-col px-4 pb-2 pt-2">
+            <Keyboard
+              value={draft}
+              onChange={update => {
+                setDraft(v => {
+                  const next = update(v);
+                  ref.current.draft = next;
+                  return next;
+                });
+                setDraftError('');
+              }}
+              onSave={saveDraft}
+              onCancel={cancelDraft}
+              error={draftError}
+            />
+          </div>
+        ) : (
+          <div className="flex flex-1 gap-[10px] overflow-hidden px-[10px] pb-[8px] pt-[8px]">
+            <aside className={`plate pegboard flex w-[276px] shrink-0 flex-col overflow-hidden ${deep}`}>
+              <div className="flex flex-1 items-center justify-center pt-2">
+                <Mascot mood={mood} line={line} />
+              </div>
+              <div className={`flex h-[40px] shrink-0 items-center justify-center gap-2 ${bright}`}>
+                <span className={`inline-block h-[12px] w-[12px] bg-bg ${state === 'running' ? 'blink-dot' : ''}`} />
+                <span className={`text-[20px] font-bold ${state === 'idle' ? 'text-fg' : 'text-bg'}`}>{banner}</span>
+              </div>
+            </aside>
+
+            <main className="plate flex flex-1 flex-col overflow-hidden bg-panel px-4 pb-2 pt-3">
+              {screen === 'jobs' && (
+                <>
+                  <Title text="Jobs" sub={allJobs.length ? `${allJobs.length} ACTIVE` : 'NONE YET'} />
+                  <Menu
+                    items={rows.map(r => ({
+                      label: r.name,
+                      detail: r.kind === 'new' ? undefined : formatHours(totalFor(r.name)),
+                      tone: r.kind === 'new' ? 'accent' : r.kind === 'shop' ? 'quiet' : 'normal',
+                    }))}
+                    index={safeIndex}
+                    onPick={openJob}
+                  />
+                </>
+              )}
+
+              {screen === 'tasks' && (
+                <>
+                  <Title text={row.name} sub={rowKind === 'shop' ? 'NOT BILLED' : formatHours(totalFor(row.name))} />
+                  <Menu
+                    items={taskMenu.map(t => ({
+                      label: t,
+                      tone: t === DELETE_JOB ? 'danger' : t === MARK_DONE ? 'accent' : 'normal',
+                    }))}
+                    index={taskIndex}
+                    onPick={i => {
+                      setTaskIndex(i);
+                      pickTask(i);
+                    }}
+                  />
+                </>
+              )}
+
+              {screen === 'confirm' && confirm && (
+                <>
+                  <Title text={confirm.action === 'delete' ? 'Delete job?' : 'Mark done?'} />
+                  <p className="text-[18px] font-bold uppercase text-fg">{confirm.job}</p>
+                  <p className="mb-3 mt-1 text-[15px] leading-snug text-muted">
+                    {confirm.action === 'delete'
+                      ? `ALL ${formatHours(totalFor(confirm.job)).toUpperCase()} LOGGED WILL BE ERASED. CAN'T BE UNDONE.`
+                      : 'LEAVES THE LIST. INVOICE DRAFT ON MONDAY. HOURS STAY.'}
+                  </p>
+                  <Menu
+                    items={[
+                      { label: confirm.action === 'delete' ? 'Keep it' : 'Not yet', tone: 'normal' },
+                      {
+                        label: confirm.action === 'delete' ? 'Delete forever' : 'Mark done',
+                        tone: confirm.action === 'delete' ? 'danger' : 'accent',
+                      },
+                    ]}
+                    index={confirmIndex}
+                    onPick={i => {
+                      setConfirmIndex(i);
+                      runConfirm(i);
+                    }}
+                  />
+                </>
+              )}
+
+              {screen === 'timer' && session && (
+                <div className="flex flex-1 flex-col">
+                  <Title text={session.job} />
+                  <div className="mt-1 flex items-center gap-3">
+                    <span className="bg-hazard px-2 py-1 text-[20px] font-bold text-hazard-ink">{session.task.toUpperCase()}</span>
+                    {session.kind === 'shop' && <span className="text-[15px] text-muted">NOT BILLED</span>}
+                  </div>
+                  <p className="mt-5 text-[54px] font-bold leading-none tabular-nums">{formatClock(elapsedMs(session, now))}</p>
+                  <HourMeter ms={elapsedMs(session, now)} on={!paused} />
+                  <p className="mt-auto pb-1 text-[17px] text-muted">
+                    {session.kind === 'shop' ? 'SHOP TOTAL' : 'JOB TOTAL'}{' '}
+                    <span className="font-bold text-fg">{formatHours(totalFor(session.job)).toUpperCase()}</span>
+                  </p>
+                </div>
+              )}
+
+              {pending && (screen === 'tasks' || screen === 'jobs') && (
+                <div className="mb-1 mt-2 border-[3px] border-hazard bg-[#3a2e0c] px-3 py-2 text-[15px] leading-snug">
+                  STOPPED {pending.session.task.toUpperCase()} · PICK IT AGAIN IN{' '}
+                  {Math.max(0, Math.ceil((GRACE_MS - (now - pending.leftAt)) / 1000))}S TO RESUME
+                </div>
+              )}
+            </main>
+          </div>
+        )}
+      </div>
+
+      <footer className="absolute bottom-0 left-0 flex h-[46px] w-[800px] items-stretch border-t-[3px] border-edge bg-panel text-[16px]">
+        {['Jobs', 'Task', 'Clock'].map((t, i) => (
+          <div
+            key={t}
+            className={`flex w-[150px] items-center justify-center gap-2 ${i === step ? 'border-t-[5px] border-hazard text-hazard' : 'text-dim'}`}
+          >
+            <span>{i + 1}</span>
+            <span className="font-bold uppercase">{t}</span>
+          </div>
+        ))}
+        <div className="flex flex-1 items-center justify-center text-[15px] text-muted">
+          {screen === 'timer' ? 'PRESS = PAUSE · BACK = STOP' : screen === 'keyboard' ? 'TAP KEYS · BACK = CANCEL' : 'TURN = MOVE · PRESS = PICK'}
+        </div>
+      </footer>
+
+      {dimmed && <div className="pointer-events-none absolute inset-0 bg-black/40" />}
     </div>
   );
 }
 
 function Title({ text, sub }: { text: string; sub?: string }) {
   return (
-    <div className="mb-2 flex items-baseline justify-between gap-3 border-b-2 border-edge pb-1.5">
-      <h1 className="truncate text-[20px] font-bold uppercase leading-tight">{text}</h1>
-      {sub && <span className="shrink-0 text-[12px] uppercase text-muted">{sub}</span>}
+    <div className="mb-2 flex items-baseline justify-between gap-3 border-b-[3px] border-edge pb-2">
+      <h1 className="truncate text-[24px] font-bold uppercase leading-tight">{text}</h1>
+      {sub && <span className="shrink-0 text-[15px] uppercase text-muted">{sub}</span>}
     </div>
   );
 }
 
 // a 12-segment meter that fills over each hour, so a running clock reads at a glance.
-function HourMeter({ ms }: { ms: number }) {
+function HourMeter({ ms, on }: { ms: number; on: boolean }) {
   const filled = Math.floor(((ms % 3_600_000) / 3_600_000) * 12);
   return (
-    <div className="mt-4 flex gap-[4px]">
+    <div className="mt-5 flex gap-[4px]">
       {Array.from({ length: 12 }, (_, i) => (
-        <span key={i} className={`h-[12px] flex-1 ${i < filled ? 'bg-hazard' : 'bg-panel-2'}`} />
+        <span key={i} className={`h-[16px] flex-1 ${i < filled ? (on ? 'bg-ok' : 'bg-warn') : 'bg-panel-2'}`} />
       ))}
     </div>
   );
@@ -656,7 +672,7 @@ function Menu({ items, index, onPick }: { items: MenuItem[]; index: number; onPi
   const from = Math.max(0, Math.min(index - span, items.length - size));
   const visible = items.slice(from, from + size);
   return (
-    <div className="flex flex-1 flex-col gap-[5px]">
+    <div className="flex flex-1 flex-col gap-[6px]">
       {visible.map((item, i) => {
         const at = from + i;
         const selected = at === index;
@@ -677,17 +693,15 @@ function Menu({ items, index, onPick }: { items: MenuItem[]; index: number; onPi
             type="button"
             key={`${item.label}-${at}`}
             onClick={() => onPick(at)}
-            className={`flex h-[40px] shrink-0 items-center gap-2 px-2 text-left text-[18px] ${tone} ${
-              item.gapBefore && i > 0 ? 'mt-1' : ''
-            }`}
+            className={`flex h-[46px] shrink-0 items-center gap-2 px-2 text-left text-[23px] font-bold ${tone}`}
           >
-            <span className="w-[14px] shrink-0 text-[14px]">{selected ? '▶' : ''}</span>
+            <span className="w-[18px] shrink-0 text-[18px]">{selected ? '▶' : ''}</span>
             <span className="flex-1 truncate uppercase">{item.label}</span>
-            {item.detail && <span className="shrink-0 text-[13px] uppercase tabular-nums opacity-80">{item.detail}</span>}
+            {item.detail && <span className="shrink-0 text-[17px] uppercase tabular-nums">{item.detail}</span>}
           </button>
         );
       })}
-      <div className="mt-auto flex justify-center gap-3 text-[10px] text-dim">
+      <div className="mt-auto flex justify-center gap-4 text-[13px] text-dim">
         {from > 0 && <span>▲ MORE</span>}
         {from + size < items.length && <span>▼ MORE</span>}
       </div>

@@ -45,7 +45,7 @@ export default function Keyboard({
         e.preventDefault();
         action();
       }}
-      className={`flex h-[50px] items-center justify-center rounded-md bg-panel-2 text-[20px] font-bold text-fg active:bg-hazard active:text-[#1a1712] ${extra}`}
+      className={`flex h-[48px] items-center justify-center rounded-md bg-panel-2 text-[20px] font-bold text-fg active:bg-hazard active:text-[#1a1712] ${extra}`}
     >
       {label}
     </button>
@@ -56,22 +56,22 @@ export default function Keyboard({
       <div className="mt-3 flex h-[58px] items-center rounded-lg border-2 border-hazard px-4 text-[28px] font-semibold">
         <span className="truncate">{value}</span>
         <span className="ml-0.5 inline-block h-[30px] w-[3px] animate-pulse bg-hazard" />
-        {!value && <span className="ml-2 text-[20px] font-normal text-dim">New job name</span>}
+        {!value && <span className="ml-2 text-[20px] font-normal text-dim">NEW JOB NAME</span>}
       </div>
-      <p className="h-[22px] pt-1 text-[14px] text-warn">{error}</p>
+      <p className="h-[24px] pt-1 text-[16px] uppercase text-warn">{error}</p>
       <div className="mt-1 flex flex-col gap-[6px]">
         {ROWS.map(row => (
           <div key={row} className="flex justify-center gap-[6px]">
-            {[...row].map(ch => key(ch, () => onChange(v => typed(v, ch)), 'w-[66px]'))}
+            {[...row].map(ch => key(ch, () => onChange(v => typed(v, ch)), 'w-[60px]'))}
           </div>
         ))}
         <div className="flex justify-center gap-[6px]">
-          {key('Cancel', onCancel, 'w-[120px] text-[18px] text-muted')}
-          {key('-', () => onChange(v => (v.length < MAX_NAME ? v + '-' : v)), 'w-[66px]')}
-          {key('&', () => onChange(v => (v.length < MAX_NAME ? v + '&' : v)), 'w-[66px]')}
-          {key('Space', () => onChange(v => (v && !v.endsWith(' ') && v.length < MAX_NAME ? v + ' ' : v)), 'w-[200px] text-[18px]')}
-          {key('⌫', () => onChange(v => v.slice(0, -1)), 'w-[90px]')}
-          {key('Save', onSave, 'w-[130px] bg-hazard text-[20px] text-[#1a1712]')}
+          {key('Cancel', onCancel, 'w-[110px] text-[18px] text-muted')}
+          {key('-', () => onChange(v => (v.length < MAX_NAME ? v + '-' : v)), 'w-[60px]')}
+          {key('&', () => onChange(v => (v.length < MAX_NAME ? v + '&' : v)), 'w-[60px]')}
+          {key('Space', () => onChange(v => (v && !v.endsWith(' ') && v.length < MAX_NAME ? v + ' ' : v)), 'w-[170px] text-[18px]')}
+          {key('⌫', () => onChange(v => v.slice(0, -1)), 'w-[80px]')}
+          {key('Save', onSave, 'w-[120px] bg-hazard text-[20px] text-[#1a1712]')}
         </div>
       </div>
     </div>

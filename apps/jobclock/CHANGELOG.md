@@ -1,5 +1,9 @@
 # Jobo
 
+## 0.4.0
+
+Layout keeps clear of the knob. Bigger, brighter text. The mascot is traced from the original drawing and now swings a ball peen hammer while the clock runs and rests when paused. The mascot panel and the strip under the knob turn green when running and amber when paused.
+
 ## 0.3.1
 
 Keep the finger-gun spark inside the mascot panel.
