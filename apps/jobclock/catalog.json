@@ -1,0 +1,9 @@
+{
+  "author": "Layson Studio",
+  "homepage": "https://github.com/luckycatalog/jobclock",
+  "source": "https://github.com/luckycatalog/jobclock",
+  "icon": null,
+  "screenshots": [],
+  "categories": ["productivity", "tools"],
+  "min_libbridgething_version": "0.17.1"
+}

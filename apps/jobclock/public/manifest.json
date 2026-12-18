@@ -1,0 +1,26 @@
+{
+  "id": "01a28a63-ea9b-7aa1-8901-ad219c4153c6",
+  "name": "Job Clock",
+  "version": "0.1.0",
+  "description": "Pick a job and a task with the knob, and track billable and shop time to a Google Sheet.",
+  "config": [
+    {
+      "type": "string",
+      "data": {
+        "key": "sheet_url",
+        "label": "Sheet script URL",
+        "description": "The web app URL from Deploy in your Job Clock Google Sheet's Apps Script. Ends in /exec."
+      }
+    },
+    {
+      "type": "secret",
+      "data": {
+        "key": "token",
+        "label": "Sync key",
+        "description": "The same secret word you set as SYNC_KEY in the Apps Script."
+      }
+    }
+  ],
+  "permissions": ["net.fetch"],
+  "art": { "heroPx": 248, "thumbPx": 96 }
+}
