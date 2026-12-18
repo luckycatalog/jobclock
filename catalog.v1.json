@@ -1,7 +1,7 @@
 {
   "$schema": "https://apps.bridgething.com/schemas/catalog/v1.json",
   "schema": "catalog.v1",
-  "updated_at": "2026-12-18T20:43:22.492Z",
+  "updated_at": "2026-12-18T20:45:10.503Z",
   "repo": {
     "name": "Layson Studio",
     "description": "Shop tools by Layson Studio.",
@@ -22,6 +22,20 @@
       "homepage": "https://github.com/luckycatalog/jobclock",
       "source": "https://github.com/luckycatalog/jobclock",
       "versions": [
+        {
+          "version": "0.3.1",
+          "released_at": "2026-12-18T20:45:10.485Z",
+          "download": {
+            "url": "https://luckycatalog.github.io/jobclock/r/01a28a63-ea9b-7aa1-8901-ad219c4153c6/0.3.1.zip",
+            "size": 103814,
+            "sha256": "a889d9fcafe4c7bd22854babbe92dfa73abb307b7468d9d9bb445531859c032c"
+          },
+          "permissions": [
+            "net.fetch"
+          ],
+          "min_libbridgething_version": "0.17.1",
+          "changelog": "Keep the finger-gun spark inside the mascot panel."
+        },
         {
           "version": "0.3.0",
           "released_at": "2026-12-18T20:43:22.474Z",

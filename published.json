@@ -29,6 +29,12 @@
       "sha256": "e0a7be5a1a76d9a4a6d3725aea1c8993d188d58c3a9eff1d8160443d44f26f02",
       "size": 103812,
       "file": "r/01a28a63-ea9b-7aa1-8901-ad219c4153c6/0.3.0.zip"
+    },
+    "0.3.1": {
+      "released_at": "2026-12-18T20:45:10.485Z",
+      "sha256": "a889d9fcafe4c7bd22854babbe92dfa73abb307b7468d9d9bb445531859c032c",
+      "size": 103814,
+      "file": "r/01a28a63-ea9b-7aa1-8901-ad219c4153c6/0.3.1.zip"
     }
   }
 }
