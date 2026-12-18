@@ -526,21 +526,25 @@ function onOpen() {
 
 function weekData_(week) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var d = { byJob: {}, shopByTask: {}, byDay: [0, 0, 0, 0, 0, 0, 0], jobSecs: 0, shopSecs: 0, receipts: [], mats: 0, done: [], active: [] };
+  var d = { byJob: {}, jobDay: {}, shopByTask: {}, shopDay: [0, 0, 0, 0, 0, 0, 0], byDay: [0, 0, 0, 0, 0, 0, 0], jobSecs: 0, shopSecs: 0, receipts: [], mats: 0, done: [], active: [], info: {} };
   var log = ss.getSheetByName(TAB.log);
   if (log.getLastRow() > 1) {
     log.getRange(2, 1, log.getLastRow() - 1, 6).getValues().forEach(function (r) {
       var day = asDate_(r[0]);
       if (!day || day < week.start || day > week.end) return;
       var job = String(r[1]), task = String(r[2]), secs = Number(r[4]) || 0;
-      d.byDay[(day.getDay() + 6) % 7] += secs;
+      var i = (day.getDay() + 6) % 7;
+      d.byDay[i] += secs;
       if (String(r[5]) === 'Shop' || job === SHOP) {
         d.shopSecs += secs;
+        d.shopDay[i] += secs;
         d.shopByTask[task] = (d.shopByTask[task] || 0) + secs;
       } else {
         d.jobSecs += secs;
         d.byJob[job] = d.byJob[job] || {};
         d.byJob[job][task] = (d.byJob[job][task] || 0) + secs;
+        d.jobDay[job] = d.jobDay[job] || [0, 0, 0, 0, 0, 0, 0];
+        d.jobDay[job][i] += secs;
       }
     });
   }
@@ -555,13 +559,12 @@ function weekData_(week) {
     jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues().forEach(function (r) {
       var name = String(r[J.job - 1]).trim();
       if (!name) return;
-      var row = { name: name, client: r[J.client - 1], price: Number(r[J.price - 1]) || 0, hours: Number(r[J.hours - 1]) || 0, mats: Number(r[J.materials - 1]) || 0, rate: r[J.rate - 1] };
       var day = asDate_(r[J.completed - 1]);
-      if (String(r[J.status - 1]).toLowerCase() === 'done') {
-        if (day && day >= week.start && day <= week.end) d.done.push(row);
-      } else {
-        d.active.push(row);
-      }
+      var isDone = String(r[J.status - 1]).toLowerCase() === 'done';
+      var row = { name: name, client: r[J.client - 1], price: Number(r[J.price - 1]) || 0, hours: Number(r[J.hours - 1]) || 0, mats: Number(r[J.materials - 1]) || 0, rate: r[J.rate - 1], done: isDone, completed: day, doneThisWeek: isDone && day && day >= week.start && day <= week.end };
+      d.info[name] = row;
+      if (row.doneThisWeek) d.done.push(row);
+      else if (!isDone) d.active.push(row);
     });
   }
   return d;
@@ -576,92 +579,141 @@ function weeklyPdf_(week) {
   var hrs = function (sec) { return (Math.round((sec / 3600) * 10) / 10).toFixed(1); };
   var money = function (n) { return '$' + (Math.round(n * 100) / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','); };
   var e = escape_;
+  var sum = function (o) { var t = 0; for (var k in o) t += o[k]; return t; };
   var revenue = d.done.reduce(function (a, x) { return a + x.price; }, 0);
-  var totalSecs = d.jobSecs + d.shopSecs;
+  var dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
+  var GREEN = '#2fb35a', AMBER = '#e0a020', INK = '#16181b', RED = '#d9482f', BLUE = '#3b6fd8';
+
+  // the PDF converter drops backgrounds, so bars are drawn with thick borders
   var bar = function (sec, max, color) {
     if (!sec || !max) return '<table class="bar"><tr><td style="border-top:10px solid #e6e3dc"></td></tr></table>';
     var pct = Math.max(2, Math.round((sec / max) * 100));
-    // the PDF converter drops backgrounds, so bars are drawn with thick borders
     return '<table class="bar"><tr><td style="width:' + pct + '%;border-top:10px solid ' + color + '"></td><td style="width:' + (100 - pct) + '%;border-top:10px solid #e6e3dc"></td></tr></table>';
   };
-  var tile = function (big, small, color) {
-    return '<td class="tile" style="border-top:6px solid ' + color + '"><div class="big">' + big + '</div><div class="small">' + small + '</div></td>';
+  var tiles = function (list) {
+    return '<table class="tiles"><tr>' + list.map(function (t) {
+      return '<td class="tile" style="width:' + Math.floor(100 / list.length) + '%;border-top:6px solid ' + t[2] + '"><div class="big">' + t[0] + '</div><div class="small">' + t[1] + '</div></td>';
+    }).join('') + '</tr></table>';
   };
   var section = function (title) { return '<h2>' + e(title) + '</h2>'; };
+  var header = function (title, sub, color, first) {
+    return '<div class="page' + (first ? '' : ' brk') + '"><div class="top" style="border-bottom-color:' + color + '"><div class="kicker">' + e(biz.toUpperCase()) + ' · ' + e(label.toUpperCase()) + '</div><div class="biz">' + e(title) + '</div>' + (sub ? '<div class="sub">' + sub + '</div>' : '') + '</div><div class="wrap">';
+  };
+  var close = '</div></div>';
+  var days = function (arr, color) {
+    var max = Math.max.apply(null, arr);
+    var out = '<table class="grid">';
+    dayNames.forEach(function (name, i) {
+      var date = new Date(week.start); date.setDate(week.start.getDate() + i);
+      out += '<tr><td style="width:18%">' + name + ' <span class="muted">' + Utilities.formatDate(date, tz, 'M/d') + '</span></td><td style="width:70%">' + bar(arr[i], max, color) + '</td><td class="num">' + (arr[i] ? hrs(arr[i]) + 'h' : '<span class="muted">–</span>') + '</td></tr>';
+    });
+    return out + '</table>';
+  };
+  var taskTable = function (tasks, color) {
+    var names = Object.keys(tasks).sort(function (a, b) { return tasks[b] - tasks[a]; });
+    if (!names.length) return '<p class="muted">No time logged this week.</p>';
+    var max = tasks[names[0]], total = sum(tasks);
+    var out = '<table class="grid"><tr><th>Task</th><th></th><th class="num">Hours</th><th class="num">Share</th></tr>';
+    names.forEach(function (t) {
+      out += '<tr><td style="width:22%">' + e(t) + '</td><td style="width:55%">' + bar(tasks[t], max, color) + '</td><td class="num">' + hrs(tasks[t]) + 'h</td><td class="num muted">' + Math.round((tasks[t] / total) * 100) + '%</td></tr>';
+    });
+    return out + '</table>';
+  };
+  var receiptTable = function (list, showJob) {
+    if (!list.length) return '<p class="muted">No receipts this week.</p>';
+    var total = 0;
+    var out = '<table class="grid"><tr><th>Date</th>' + (showJob ? '<th>Job</th>' : '') + '<th>Vendor</th><th>Notes</th><th>On invoice?</th><th class="num">Amount</th></tr>';
+    list.forEach(function (r) {
+      var day = asDate_(r.date);
+      total += r.amount;
+      out += '<tr><td>' + (day ? Utilities.formatDate(day, tz, 'EEE M/d') : '') + '</td>' + (showJob ? '<td>' + e(r.job) + '</td>' : '') + '<td>' + e(r.vendor) + '</td><td class="muted">' + e(r.notes) + '</td><td>' + (r.bill ? 'Yes' : 'No') + '</td><td class="num">' + money(r.amount) + '</td></tr>';
+    });
+    return out + '<tr><td><b>Total</b></td>' + (showJob ? '<td></td>' : '') + '<td></td><td></td><td></td><td class="num"><b>' + money(total) + '</b></td></tr></table>';
+  };
 
   var html = '<html><head><style>' +
     'body{font-family:Helvetica,Arial,sans-serif;color:#16181b;font-size:10.5pt;margin:0}' +
-    '.top{color:#16181b;padding:18px 22px 10px;border-top:14px solid #16181b;border-bottom:8px solid #ffc23a}' +
-    '.top .biz{font-size:24pt;font-weight:bold;letter-spacing:2px}' +
-    '.top .sub{color:#8a6400;font-size:11pt;font-weight:bold;letter-spacing:3px;margin-top:4px}' +
+    '.brk{page-break-before:always}' +
+    '.top{color:#16181b;padding:16px 22px 10px;border-top:14px solid #16181b;border-bottom:8px solid #ffc23a}' +
+    '.kicker{color:#8a6400;font-size:9pt;font-weight:bold;letter-spacing:3px}' +
+    '.top .biz{font-size:24pt;font-weight:bold;letter-spacing:1px;margin-top:4px}' +
+    '.top .sub{color:#555;font-size:10pt;margin-top:3px}' +
     '.wrap{padding:6px 22px 20px}' +
     'h2{font-size:12pt;letter-spacing:2px;text-transform:uppercase;border-bottom:2px solid #16181b;padding-bottom:3px;margin:20px 0 8px}' +
     'table{border-collapse:collapse;width:100%}' +
-    '.tiles td.tile{width:20%;padding:10px 8px;border-right:8px solid #fff;border-bottom:1px solid #d8d5cc;vertical-align:top}' +
+    '.tiles{margin-top:14px}.tiles td.tile{padding:10px 8px;border-right:8px solid #fff;border-bottom:1px solid #d8d5cc;vertical-align:top}' +
     '.big{font-size:19pt;font-weight:bold}.small{font-size:8.5pt;color:#555;text-transform:uppercase;letter-spacing:1px;margin-top:2px}' +
     '.grid th{font-size:8.5pt;text-transform:uppercase;letter-spacing:1px;color:#555;text-align:left;padding:4px 6px;border-bottom:1px solid #bbb}' +
     '.grid td{padding:5px 6px;border-bottom:1px solid #e2e0da;vertical-align:middle}' +
     '.grid td.num,.grid th.num{text-align:right;white-space:nowrap}' +
     '.bar td{height:0;padding:0;font-size:1px;line-height:1px}' +
     '.muted{color:#777}.note{color:#777;font-size:8.5pt;margin-top:18px}' +
-    '</style></head><body>' +
-    '<div class="top"><div class="biz">' + e(biz.toUpperCase()) + '</div><div class="sub">WEEKLY REPORT · ' + e(label.toUpperCase()) + '</div></div><div class="wrap">';
+    '</style></head><body>';
 
-  html += '<table class="tiles" style="margin-top:14px"><tr>' +
-    tile(hrs(totalSecs) + 'h', 'Total time', '#16181b') +
-    tile(hrs(d.jobSecs) + 'h', 'On jobs', '#2fb35a') +
-    tile(hrs(d.shopSecs) + 'h', 'Shop (not billed)', '#e0a020') +
-    tile(money(d.mats), 'Materials spent', '#d9482f') +
-    tile(String(d.done.length), 'Jobs finished', '#3b6fd8') +
-    '</tr></table>';
+  // ---- one page per job: anything with time, receipts, or finished this week ----
+  var jobNames = {};
+  Object.keys(d.byJob).forEach(function (j) { jobNames[j] = true; });
+  d.receipts.forEach(function (r) { if (r.job && r.job !== SHOP) jobNames[r.job] = true; });
+  d.done.forEach(function (x) { jobNames[x.name] = true; });
+  var jobList = Object.keys(jobNames).sort(function (a, b) { return sum(d.byJob[b] || {}) - sum(d.byJob[a] || {}); });
+  var first = true;
 
-  // time by day
-  var days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  jobList.forEach(function (j) {
+    var info = d.info[j] || { client: '', price: 0, hours: 0, mats: 0, rate: '', done: false };
+    var tasks = d.byJob[j] || {};
+    var weekSecs = sum(tasks);
+    var receipts = d.receipts.filter(function (r) { return r.job === j; });
+    var weekMats = receipts.reduce(function (a, r) { return a + r.amount; }, 0);
+    var status = info.doneThisWeek ? 'Finished ' + Utilities.formatDate(info.completed, tz, 'EEE MMM d') : info.done ? 'Done' : 'Open';
+    var sub = [info.client ? e(String(info.client)) : '', status, info.price ? money(info.price) + ' quoted' : ''].filter(String).join(' · ');
+    html += header(j, sub, GREEN, first); first = false;
+    var t = [[hrs(weekSecs) + 'h', 'This week', GREEN], [info.hours + 'h', 'All time', INK], [money(weekMats), 'Materials this week', RED]];
+    if (info.done && info.rate !== '' && info.rate !== null) t.push([money(Number(info.rate)), 'Effective $/hr', BLUE]);
+    else if (info.price && info.hours) t.push([money(info.price / info.hours), '$/hr so far', BLUE]);
+    html += tiles(t);
+    html += section('Time by task') + taskTable(tasks, GREEN);
+    html += section('Time by day') + days(d.jobDay[j] || [0, 0, 0, 0, 0, 0, 0], GREEN);
+    html += section('Material receipts') + receiptTable(receipts, false);
+    html += close;
+  });
+
+  // ---- shop page ----
+  var shopReceipts = d.receipts.filter(function (r) { return r.job === SHOP; });
+  html += header('Shop', 'Not billed to any job', AMBER, first); first = false;
+  html += tiles([[hrs(d.shopSecs) + 'h', 'Shop time this week', AMBER], [(d.shopSecs + d.jobSecs ? Math.round((d.shopSecs / (d.shopSecs + d.jobSecs)) * 100) : 0) + '%', 'Of all your time', INK], [money(shopReceipts.reduce(function (a, r) { return a + r.amount; }, 0)), 'Shop materials', RED]]);
+  html += section('Time by task') + taskTable(d.shopByTask, AMBER);
+  html += section('Time by day') + days(d.shopDay, AMBER);
+  html += section('Material receipts') + receiptTable(shopReceipts, false);
+  html += close;
+
+  // ---- everything ----
+  html += header('Everything', 'Jobs and shop together', INK, first);
+  html += tiles([[hrs(d.jobSecs + d.shopSecs) + 'h', 'Total time', INK], [hrs(d.jobSecs) + 'h', 'On jobs', GREEN], [hrs(d.shopSecs) + 'h', 'Shop (not billed)', AMBER], [money(d.mats), 'Materials spent', RED], [String(d.done.length), 'Jobs finished', BLUE]]);
+  html += section('Time by day');
   var maxDay = Math.max.apply(null, d.byDay);
-  html += section('Time by day') + '<table class="grid">';
-  days.forEach(function (name, i) {
+  html += '<table class="grid"><tr><th>Day</th><th></th><th class="num">Jobs</th><th class="num">Shop</th><th class="num">Total</th></tr>';
+  dayNames.forEach(function (name, i) {
     var date = new Date(week.start); date.setDate(week.start.getDate() + i);
-    html += '<tr><td style="width:18%">' + name + ' <span class="muted">' + Utilities.formatDate(date, tz, 'M/d') + '</span></td><td style="width:70%">' + bar(d.byDay[i], maxDay, '#16181b') + '</td><td class="num">' + (d.byDay[i] ? hrs(d.byDay[i]) + 'h' : '<span class="muted">–</span>') + '</td></tr>';
+    var jobDaySecs = d.byDay[i] - d.shopDay[i];
+    html += '<tr><td style="width:15%">' + name + ' <span class="muted">' + Utilities.formatDate(date, tz, 'M/d') + '</span></td><td style="width:50%">' + bar(d.byDay[i], maxDay, INK) + '</td><td class="num">' + (jobDaySecs ? hrs(jobDaySecs) + 'h' : '–') + '</td><td class="num">' + (d.shopDay[i] ? hrs(d.shopDay[i]) + 'h' : '–') + '</td><td class="num"><b>' + (d.byDay[i] ? hrs(d.byDay[i]) + 'h' : '–') + '</b></td></tr>';
   });
   html += '</table>';
 
-  // hours by job with task breakdown
-  html += section('Hours by job');
-  var jobNames = Object.keys(d.byJob).sort(function (a, b) {
-    var ta = 0, tb = 0, k;
-    for (k in d.byJob[a]) ta += d.byJob[a][k];
-    for (k in d.byJob[b]) tb += d.byJob[b][k];
-    return tb - ta;
-  });
-  if (!jobNames.length) html += '<p class="muted">No job time logged this week.</p>';
+  html += section('Where the time went');
+  var rows = jobList.filter(function (j) { return d.byJob[j]; }).map(function (j) { return [j, sum(d.byJob[j]), GREEN]; });
+  if (d.shopSecs) rows.push(['Shop', d.shopSecs, AMBER]);
+  if (!rows.length) html += '<p class="muted">No time logged this week.</p>';
   else {
-    var maxJob = 0;
-    jobNames.forEach(function (j) { var t = 0; for (var k in d.byJob[j]) t += d.byJob[j][k]; maxJob = Math.max(maxJob, t); });
-    html += '<table class="grid"><tr><th>Job</th><th>Tasks</th><th style="width:28%"></th><th class="num">Hours</th></tr>';
-    jobNames.forEach(function (j) {
-      var tasks = d.byJob[j], t = 0;
-      for (var k in tasks) t += tasks[k];
-      var detail = Object.keys(tasks).sort(function (a, b) { return tasks[b] - tasks[a]; }).map(function (k) { return e(k) + ' ' + hrs(tasks[k]); }).join(' · ');
-      html += '<tr><td><b>' + e(j) + '</b></td><td class="muted">' + detail + '</td><td>' + bar(t, maxJob, '#2fb35a') + '</td><td class="num"><b>' + hrs(t) + 'h</b></td></tr>';
+    var maxRow = Math.max.apply(null, rows.map(function (r) { return r[1]; }));
+    var all = d.jobSecs + d.shopSecs;
+    html += '<table class="grid"><tr><th>Job</th><th></th><th class="num">Hours</th><th class="num">Share</th></tr>';
+    rows.forEach(function (r) {
+      html += '<tr><td style="width:25%"><b>' + e(r[0]) + '</b></td><td style="width:52%">' + bar(r[1], maxRow, r[2]) + '</td><td class="num">' + hrs(r[1]) + 'h</td><td class="num muted">' + Math.round((r[1] / all) * 100) + '%</td></tr>';
     });
     html += '</table>';
   }
 
-  // shop time
-  html += section('Shop time (not billed)');
-  var shopTasks = Object.keys(d.shopByTask).sort(function (a, b) { return d.shopByTask[b] - d.shopByTask[a]; });
-  if (!shopTasks.length) html += '<p class="muted">No shop time logged this week.</p>';
-  else {
-    var maxShop = d.shopByTask[shopTasks[0]];
-    html += '<table class="grid">';
-    shopTasks.forEach(function (t) {
-      html += '<tr><td style="width:25%">' + e(t) + '</td><td>' + bar(d.shopByTask[t], maxShop, '#e0a020') + '</td><td class="num" style="width:12%">' + hrs(d.shopByTask[t]) + 'h</td></tr>';
-    });
-    html += '</table>';
-  }
-
-  // finished jobs
   html += section('Jobs finished this week');
   if (!d.done.length) html += '<p class="muted">No jobs marked done this week.</p>';
   else {
@@ -672,7 +724,6 @@ function weeklyPdf_(week) {
     html += '<tr><td><b>Total</b></td><td></td><td class="num"><b>' + money(revenue) + '</b></td><td></td><td></td><td></td></tr></table>';
   }
 
-  // active jobs
   html += section('Still open');
   if (!d.active.length) html += '<p class="muted">No open jobs.</p>';
   else {
@@ -683,19 +734,9 @@ function weeklyPdf_(week) {
     html += '</table>';
   }
 
-  // receipts
-  html += section('Material receipts');
-  if (!d.receipts.length) html += '<p class="muted">No receipts this week.</p>';
-  else {
-    html += '<table class="grid"><tr><th>Date</th><th>Job</th><th>Vendor</th><th>On invoice?</th><th class="num">Amount</th></tr>';
-    d.receipts.forEach(function (r) {
-      var day = asDate_(r.date);
-      html += '<tr><td>' + (day ? Utilities.formatDate(day, tz, 'EEE M/d') : '') + '</td><td>' + e(r.job) + '</td><td>' + e(r.vendor) + '</td><td>' + (r.bill ? 'Yes' : 'No') + '</td><td class="num">' + money(r.amount) + '</td></tr>';
-    });
-    html += '<tr><td><b>Total</b></td><td></td><td></td><td></td><td class="num"><b>' + money(d.mats) + '</b></td></tr></table>';
-  }
-
-  html += '<p class="note">Private records. Made by Jobo on ' + e(Utilities.formatDate(new Date(), tz, 'EEE MMM d, yyyy h:mm a')) + '.</p></div></body></html>';
+  html += section('All material receipts') + receiptTable(d.receipts, true);
+  html += '<p class="note">Private records. Made by Jobo on ' + e(Utilities.formatDate(new Date(), tz, 'EEE MMM d, yyyy h:mm a')) + '.</p>';
+  html += close + '</body></html>';
 
   var name = biz + ' weekly report ' + Utilities.formatDate(week.start, tz, 'yyyy-MM-dd');
   var pdf = Utilities.newBlob(html, 'text/html', name + '.html').getAs('application/pdf').setName(name + '.pdf');
