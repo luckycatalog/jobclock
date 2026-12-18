@@ -690,6 +690,16 @@ function weeklyPdf_(week) {
   // ---- everything ----
   html += header('Everything', 'Jobs and shop together', INK, first);
   html += tiles([[hrs(d.jobSecs + d.shopSecs) + 'h', 'Total time', INK], [hrs(d.jobSecs) + 'h', 'On jobs', GREEN], [hrs(d.shopSecs) + 'h', 'Shop (not billed)', AMBER], [money(d.mats), 'Materials spent', RED], [String(d.done.length), 'Jobs finished', BLUE]]);
+  // hourly rate, two ways. jobs finished this week: their price over all hours ever logged on them,
+  // then the same with this week's shop time added on top.
+  var doneHours = d.done.reduce(function (acc, x) { return acc + x.hours; }, 0);
+  var withShop = doneHours + d.shopSecs / 3600;
+  html += section('Hourly rate (jobs finished this week)');
+  if (!d.done.length || !doneHours) html += '<p class="muted">No finished jobs with logged hours this week.</p>';
+  else {
+    html += tiles([[money(revenue / doneHours), 'Per hour, job time only', GREEN], [money(revenue / withShop), 'Per hour, incl. shop time', AMBER], [money(revenue), 'Earned', BLUE], [(Math.round(withShop * 10) / 10).toFixed(1) + 'h', 'Job + shop hours', INK]]);
+    html += '<p class="note">Job time only: price of jobs finished this week divided by every hour logged on those jobs. Incl. shop: the same price divided by those hours plus this week\'s shop hours.</p>';
+  }
   html += section('Time by day');
   var maxDay = Math.max.apply(null, d.byDay);
   html += '<table class="grid"><tr><th>Day</th><th></th><th class="num">Jobs</th><th class="num">Shop</th><th class="num">Total</th></tr>';
