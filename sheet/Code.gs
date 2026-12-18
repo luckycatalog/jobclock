@@ -581,7 +581,8 @@ function weeklyPdf_(week) {
 
   var bar = function (sec, max, color) {
     var pct = max > 0 ? Math.max(2, Math.round((sec / max) * 100)) : 0;
-    return '<table class="bar"><tr><td style="width:' + pct + '%;background:' + color + '">&nbsp;</td><td style="width:' + (100 - pct) + '%">&nbsp;</td></tr></table>';
+    // the PDF converter drops backgrounds, so bars are drawn with thick borders
+    return '<table class="bar"><tr><td style="width:' + pct + '%;border-top:10px solid ' + color + '"></td><td style="width:' + (100 - pct) + '%;border-top:10px solid #e6e3dc"></td></tr></table>';
   };
   var tile = function (big, small, color) {
     return '<td class="tile" style="border-top:6px solid ' + color + '"><div class="big">' + big + '</div><div class="small">' + small + '</div></td>';
@@ -590,22 +591,21 @@ function weeklyPdf_(week) {
 
   var html = '<html><head><style>' +
     'body{font-family:Helvetica,Arial,sans-serif;color:#16181b;font-size:10.5pt;margin:0}' +
-    '.top{background:#16181b;color:#f4efe4;padding:18px 22px}' +
-    '.top .biz{font-size:22pt;font-weight:bold;letter-spacing:2px}' +
-    '.top .sub{color:#ffc23a;font-size:11pt;letter-spacing:3px;margin-top:4px}' +
-    '.hazard{height:8px;background:#ffc23a}' +
+    '.top{color:#16181b;padding:18px 22px 10px;border-top:14px solid #16181b;border-bottom:8px solid #ffc23a}' +
+    '.top .biz{font-size:24pt;font-weight:bold;letter-spacing:2px}' +
+    '.top .sub{color:#8a6400;font-size:11pt;font-weight:bold;letter-spacing:3px;margin-top:4px}' +
     '.wrap{padding:6px 22px 20px}' +
     'h2{font-size:12pt;letter-spacing:2px;text-transform:uppercase;border-bottom:2px solid #16181b;padding-bottom:3px;margin:20px 0 8px}' +
     'table{border-collapse:collapse;width:100%}' +
-    '.tiles td.tile{width:20%;padding:10px 8px;background:#f2f0ea;border-right:6px solid #fff;vertical-align:top}' +
+    '.tiles td.tile{width:20%;padding:10px 8px;border-right:8px solid #fff;border-bottom:1px solid #d8d5cc;vertical-align:top}' +
     '.big{font-size:19pt;font-weight:bold}.small{font-size:8.5pt;color:#555;text-transform:uppercase;letter-spacing:1px;margin-top:2px}' +
     '.grid th{font-size:8.5pt;text-transform:uppercase;letter-spacing:1px;color:#555;text-align:left;padding:4px 6px;border-bottom:1px solid #bbb}' +
     '.grid td{padding:5px 6px;border-bottom:1px solid #e2e0da;vertical-align:middle}' +
     '.grid td.num,.grid th.num{text-align:right;white-space:nowrap}' +
-    '.bar td{height:9px;padding:0;border:0}' +
+    '.bar td{height:0;padding:0;font-size:1px;line-height:1px}' +
     '.muted{color:#777}.note{color:#777;font-size:8.5pt;margin-top:18px}' +
     '</style></head><body>' +
-    '<div class="top"><div class="biz">' + e(biz.toUpperCase()) + '</div><div class="sub">WEEKLY REPORT · ' + e(label.toUpperCase()) + '</div></div><div class="hazard"></div><div class="wrap">';
+    '<div class="top"><div class="biz">' + e(biz.toUpperCase()) + '</div><div class="sub">WEEKLY REPORT · ' + e(label.toUpperCase()) + '</div></div><div class="wrap">';
 
   html += '<table class="tiles" style="margin-top:14px"><tr>' +
     tile(hrs(totalSecs) + 'h', 'Total time', '#16181b') +
