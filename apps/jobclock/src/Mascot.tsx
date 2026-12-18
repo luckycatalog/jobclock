@@ -98,7 +98,7 @@ export default function Mascot({ mood, line, scale = 2 }: { mood: Mood; line: st
         {shooting && (
           <div key={shot} className="pew pointer-events-none absolute" style={{ left: (TIP_X + 6) * scale, top: (TIP_Y - 4) * scale }}>
             <span className="block h-[6px] w-[12px] bg-hazard" />
-            <span className="absolute left-[-6px] top-[-24px] text-[16px] font-bold text-hazard">PEW</span>
+            <span className="absolute left-[-34px] top-[-30px] text-[16px] font-bold text-hazard">PEW</span>
           </div>
         )}
         {mood === 'paused' && !reduced && (

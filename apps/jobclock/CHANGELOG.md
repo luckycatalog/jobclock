@@ -1,5 +1,9 @@
 # Jobo
 
+## 0.4.2
+
+Keep the PEW label inside the mascot panel.
+
 ## 0.4.1
 
 Back to finger guns (pew pew) instead of a hammer.
