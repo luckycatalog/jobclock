@@ -19,18 +19,56 @@ import {
   type Pending,
   type Session,
 } from './clock';
-import { configGet, device, httpJson, initTime, storeDelete, storeGet, storePut, today, wallNow } from './device';
+import { configGet, dayOf, device, endOfLocalDay, httpJson, initTime, storeDelete, storeGet, storePut, today, wallNow } from './device';
 import Keyboard from './Keyboard';
 import Mascot, { type Mood } from './Mascot';
 
-type Screen = 'jobs' | 'tasks' | 'timer' | 'keyboard' | 'confirm';
-type RowKind = Kind | 'new' | 'sync';
-type Confirm = { action: 'delete' | 'done'; job: string };
+type Screen = 'jobs' | 'tasks' | 'timer' | 'keyboard' | 'confirm' | 'price' | 'archive' | 'office';
+type RowKind = Kind | 'new' | 'sync' | 'studio' | 'archive' | 'office';
+type Confirm = { action: 'delete' | 'done' | 'reopen'; job: string };
 
 interface Job {
   name: string;
   totalSeconds: number;
+  price?: number;
+  extraPrice?: number;
+  reopened?: boolean;
 }
+
+interface ArchivedJob {
+  name: string;
+  totalSeconds: number;
+  price: number;
+  completed: number;
+}
+
+interface PriceSet {
+  job: string;
+  price: number;
+}
+
+interface Reopen {
+  job: string;
+  bill: boolean;
+  price: number;
+}
+
+interface StudioEntry {
+  id: string;
+  in: string;
+  out: string;
+  auto: boolean;
+}
+
+// what the knob dial is pricing, and where Back goes
+interface PriceEdit {
+  job: string;
+  value: number;
+  step: number;
+  purpose: 'new' | 'set' | 'reopen';
+}
+
+type OfficeRun = 'report' | 'invoices';
 
 interface Active {
   job: string;
@@ -43,7 +81,11 @@ interface SheetReply {
   ok?: boolean;
   error?: string;
   received?: string[];
+  studio?: string[];
   jobs?: Job[];
+  archive?: ArchivedJob[];
+  ran?: OfficeRun;
+  invoices?: number;
 }
 
 interface MenuItem {
@@ -62,6 +104,25 @@ const NEW_JOB = '+ New job';
 const SYNC_NOW = 'Send to sheet';
 const MARK_DONE = 'Mark job done';
 const DELETE_JOB = 'Delete job';
+const SET_PRICE = 'Set price';
+const ARCHIVE = 'Archive';
+const OFFICE = 'Office';
+const STEPS = [1, 10, 50, 500];
+const OFFICE_ITEMS: { label: string; run: OfficeRun }[] = [
+  { label: 'Email me this week', run: 'report' },
+  { label: 'Make invoices now', run: 'invoices' },
+];
+const CONFIRM_OPTIONS: Record<Confirm['action'], string[]> = {
+  delete: ['Keep it', 'Delete forever'],
+  done: ['Not yet', 'Mark done'],
+  reopen: ['Cancel', 'Reopen, no extra bill', 'Reopen + bill extra'],
+};
+
+const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
+const clockHM = (ms: number) => {
+  const m = Math.max(0, Math.floor(ms / 60_000));
+  return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+};
 
 const mono = () => performance.now();
 const norm = (s: string) => s.trim().toLowerCase();
@@ -72,7 +133,15 @@ export default function App() {
   const [newJobs, setNewJobs] = useState<string[]>([]);
   const [deleteJobs, setDeleteJobs] = useState<string[]>([]);
   const [doneJobs, setDoneJobs] = useState<string[]>([]);
-  const [jobIndex, setJobIndex] = useState(1);
+  const [prices, setPrices] = useState<PriceSet[]>([]);
+  const [reopenJobs, setReopenJobs] = useState<Reopen[]>([]);
+  const [archive, setArchive] = useState<ArchivedJob[]>([]);
+  const [studioIn, setStudioIn] = useState<string | null>(null);
+  const [studioQueue, setStudioQueue] = useState<StudioEntry[]>([]);
+  const [priceEdit, setPriceEdit] = useState<PriceEdit | null>(null);
+  const [archiveIndex, setArchiveIndex] = useState(0);
+  const [officeIndex, setOfficeIndex] = useState(0);
+  const [jobIndex, setJobIndex] = useState(2);
   const [taskIndex, setTaskIndex] = useState(0);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [confirmIndex, setConfirmIndex] = useState(0);
@@ -89,14 +158,23 @@ export default function App() {
 
   // jobs from the sheet plus ones typed on the device, minus ones removed here but not yet confirmed by the sheet.
   const hidden = new Set([...deleteJobs, ...doneJobs].map(norm));
+  const fromArchive = reopenJobs.map(r => archive.find(a => norm(a.name) === norm(r.job)) ?? { name: r.job, totalSeconds: 0 });
   const allJobs: Job[] = [
     ...jobs,
     ...newJobs.filter(n => !jobs.some(j => norm(j.name) === norm(n))).map(n => ({ name: n, totalSeconds: 0 })),
+    ...fromArchive.filter(a => !jobs.some(j => norm(j.name) === norm(a.name))).map(a => ({ name: a.name, totalSeconds: a.totalSeconds, reopened: true })),
   ].filter(j => !hidden.has(norm(j.name)));
+  const archived = archive.filter(a => !reopenJobs.some(r => norm(r.job) === norm(a.name)) && !allJobs.some(j => norm(j.name) === norm(a.name)));
+  // a price set here wins until the sheet has it
+  const priceOf = (name: string): number | undefined =>
+    prices.find(p => norm(p.job) === norm(name))?.price ?? (jobs.find(j => norm(j.name) === norm(name))?.price || undefined);
   const rows: { name: string; kind: RowKind }[] = [
+    { name: studioIn ? 'Clock out' : 'Clock in', kind: 'studio' },
     { name: NEW_JOB, kind: 'new' },
     ...allJobs.map(j => ({ name: j.name, kind: 'job' as RowKind })),
     { name: SHOP, kind: 'shop' },
+    { name: ARCHIVE, kind: 'archive' },
+    { name: OFFICE, kind: 'office' },
     { name: SYNC_NOW, kind: 'sync' },
   ];
   const safeIndex = Math.min(Math.max(jobIndex, 0), rows.length - 1);
@@ -104,11 +182,13 @@ export default function App() {
   const rowKind: Kind = row.kind === 'shop' ? 'shop' : 'job';
   const tasks = tasksFor(rowKind);
   // a job's task list ends with the job's own actions; shop has none
-  const taskMenu: string[] = rowKind === 'job' ? [...tasks, MARK_DONE, DELETE_JOB] : [...tasks];
+  const taskMenu: string[] = rowKind === 'job' ? [...tasks, SET_PRICE, MARK_DONE, DELETE_JOB] : [...tasks];
 
-  const ref = useRef({ screen, rows, row, safeIndex, taskMenu, taskIndex, session, pending, queue, newJobs, deleteJobs, doneJobs, allJobs, draft, confirm, confirmIndex });
-  ref.current = { screen, rows, row, safeIndex, taskMenu, taskIndex, session, pending, queue, newJobs, deleteJobs, doneJobs, allJobs, draft, confirm, confirmIndex };
+  const ref = useRef({ screen, rows, row, safeIndex, taskMenu, taskIndex, session, pending, queue, newJobs, deleteJobs, doneJobs, allJobs, draft, confirm, confirmIndex, prices, reopenJobs, studioIn, studioQueue, priceEdit, archived, archiveIndex, officeIndex, jobs });
+  ref.current = { screen, rows, row, safeIndex, taskMenu, taskIndex, session, pending, queue, newJobs, deleteJobs, doneJobs, allJobs, draft, confirm, confirmIndex, prices, reopenJobs, studioIn, studioQueue, priceEdit, archived, archiveIndex, officeIndex, jobs };
   const syncing = useRef(false);
+  const officeRun = useRef<OfficeRun | null>(null);
+  const wheelAt = useRef({ at: 0, streak: 0 });
   const loaded = useRef(false);
 
   const persistList = useCallback((key: 'newJobs' | 'deleteJobs' | 'doneJobs', list: string[]) => {
@@ -117,6 +197,28 @@ export default function App() {
     if (key === 'deleteJobs') setDeleteJobs(list);
     if (key === 'doneJobs') setDoneJobs(list);
     void storePut(key, list);
+  }, []);
+
+  const savePrices = useCallback((list: PriceSet[]) => {
+    ref.current.prices = list;
+    setPrices(list);
+    void storePut('prices', list);
+  }, []);
+  const saveReopens = useCallback((list: Reopen[]) => {
+    ref.current.reopenJobs = list;
+    setReopenJobs(list);
+    void storePut('reopenJobs', list);
+  }, []);
+  const saveStudioQueue = useCallback((list: StudioEntry[]) => {
+    ref.current.studioQueue = list;
+    setStudioQueue(list);
+    void storePut('studioQueue', list);
+  }, []);
+  const saveStudioIn = useCallback((iso: string | null) => {
+    ref.current.studioIn = iso;
+    setStudioIn(iso);
+    if (iso) void storePut('studioIn', iso);
+    else void storeDelete('studioIn');
   }, []);
 
   const saveQueue = useCallback((q: Entry[]) => {
@@ -136,24 +238,49 @@ export default function App() {
     const token = await configGet('token');
     syncing.current = true;
     try {
-      const { queue: q, newJobs: n, deleteJobs: del, doneJobs: done } = ref.current;
-      setStatus(q.length || n.length || del.length || done.length ? 'syncing' : 'checking');
-      const reply = (await httpJson(url, 'post', {
-        action: 'sync',
-        token,
-        entries: q,
-        newJobs: n,
-        deleteJobs: del,
-        doneJobs: done,
-      })) as SheetReply;
+      const { queue: q, newJobs: n, deleteJobs: del, doneJobs: done, prices: pr, reopenJobs: ro, studioQueue: st } = ref.current;
+      const run = officeRun.current;
+      setStatus(run ? 'working on it' : q.length || n.length || del.length || done.length || pr.length || ro.length || st.length ? 'syncing' : 'checking');
+      const reply = (await httpJson(
+        url,
+        'post',
+        {
+          action: 'sync',
+          token,
+          entries: q,
+          newJobs: n,
+          deleteJobs: del,
+          doneJobs: done,
+          prices: pr,
+          reopenJobs: ro,
+          studio: st,
+          run: run ?? undefined,
+        },
+        run ? 90_000 : 20_000,
+      )) as SheetReply;
       if (!reply.ok) throw new Error(reply.error ?? 'sheet refused the request');
       if (reply.received?.length) {
         const got = new Set(reply.received);
         saveQueue(ref.current.queue.filter(e => !got.has(e.id)));
       }
-      // the sheet handled every delete and done it was sent
+      // the sheet handled every delete, done, price and reopen it was sent
       persistList('deleteJobs', ref.current.deleteJobs.filter(x => !del.includes(x)));
       persistList('doneJobs', ref.current.doneJobs.filter(x => !done.includes(x)));
+      savePrices(ref.current.prices.filter(x => !pr.includes(x)));
+      saveReopens(ref.current.reopenJobs.filter(x => !ro.includes(x)));
+      if (reply.studio?.length) {
+        const got = new Set(reply.studio);
+        saveStudioQueue(ref.current.studioQueue.filter(e => !got.has(e.id)));
+      }
+      if (reply.archive) {
+        setArchive(reply.archive);
+        void storePut('archive', reply.archive);
+      }
+      if (run && reply.ran === run) {
+        officeRun.current = null;
+        if (run === 'report') setCheer({ text: 'CHECK YOUR EMAIL!', until: mono() + 5000 });
+        else setCheer({ text: reply.invoices ? `${reply.invoices} INVOICE${reply.invoices > 1 ? 'S' : ''} MADE!` : 'NOTHING TO INVOICE', until: mono() + 5000 });
+      }
       if (reply.jobs) {
         const serverJobs = reply.jobs;
         setJobs(serverJobs);
@@ -171,7 +298,7 @@ export default function App() {
     } finally {
       syncing.current = false;
     }
-  }, [persistList, saveQueue]);
+  }, [persistList, savePrices, saveQueue, saveReopens, saveStudioQueue]);
 
   const enqueue = useCallback(
     (entry: Entry | null) => {
@@ -198,15 +325,27 @@ export default function App() {
     loaded.current = true;
     void (async () => {
       await initTime();
-      const [cachedJobs, cachedQueue, cachedNew, cachedDel, cachedDone, active] = await Promise.all([
-        storeGet<Job[]>('jobs', []),
-        storeGet<Entry[]>('queue', []),
-        storeGet<string[]>('newJobs', []),
-        storeGet<string[]>('deleteJobs', []),
-        storeGet<string[]>('doneJobs', []),
-        storeGet<Active | null>('active', null),
-      ]);
+      const [cachedJobs, cachedQueue, cachedNew, cachedDel, cachedDone, active, cachedPrices, cachedReopens, cachedArchive, cachedIn, cachedStudio] =
+        await Promise.all([
+          storeGet<Job[]>('jobs', []),
+          storeGet<Entry[]>('queue', []),
+          storeGet<string[]>('newJobs', []),
+          storeGet<string[]>('deleteJobs', []),
+          storeGet<string[]>('doneJobs', []),
+          storeGet<Active | null>('active', null),
+          storeGet<PriceSet[]>('prices', []),
+          storeGet<Reopen[]>('reopenJobs', []),
+          storeGet<ArchivedJob[]>('archive', []),
+          storeGet<string | null>('studioIn', null),
+          storeGet<StudioEntry[]>('studioQueue', []),
+        ]);
       setJobs(cachedJobs);
+      savePrices(cachedPrices);
+      saveReopens(cachedReopens);
+      setArchive(cachedArchive);
+      saveStudioQueue(cachedStudio);
+      ref.current.studioIn = cachedIn;
+      setStudioIn(cachedIn);
       persistList('newJobs', cachedNew);
       persistList('deleteJobs', cachedDel);
       persistList('doneJobs', cachedDone);
@@ -235,12 +374,20 @@ export default function App() {
       off();
       clearInterval(timer);
     };
-  }, [persistList, saveQueue, sync]);
+  }, [persistList, savePrices, saveQueue, saveReopens, saveStudioQueue, sync]);
 
   // a steady tick redraws the clock and expires the grace window.
   useEffect(() => {
     const id = setInterval(() => {
       setTick(t => t + 1);
+      const inAt = ref.current.studioIn;
+      if (inAt && dayOf(new Date(inAt)) !== today()) {
+        // forgot to clock out: close it at the end of that day, flagged as auto
+        const out = endOfLocalDay(new Date(inAt));
+        saveStudioQueue([...ref.current.studioQueue, { id: newId(), in: inAt, out: out.toISOString(), auto: true }]);
+        saveStudioIn(null);
+        void sync();
+      }
       const p = ref.current.pending;
       if (p && !withinGrace(p, mono())) {
         ref.current.pending = null;
@@ -249,7 +396,7 @@ export default function App() {
       }
     }, 250);
     return () => clearInterval(id);
-  }, [finalize]);
+  }, [finalize, saveStudioIn, saveStudioQueue, sync]);
 
   // bank the stint so a power loss costs seconds, and log an hourly slice of long stints.
   useEffect(() => {
@@ -271,10 +418,30 @@ export default function App() {
   }, [enqueue]);
 
   const move = useCallback((dir: number) => {
-    const { screen: sc, rows: rs, taskMenu: tm } = ref.current;
+    const { screen: sc, rows: rs, taskMenu: tm, confirm: cf, archived: ar, priceEdit: pe } = ref.current;
     if (sc === 'jobs') setJobIndex(i => Math.min(rs.length - 1, Math.max(0, i + dir)));
     else if (sc === 'tasks') setTaskIndex(t => Math.min(tm.length - 1, Math.max(0, t + dir)));
-    else if (sc === 'confirm') setConfirmIndex(c => Math.min(1, Math.max(0, c + dir)));
+    else if (sc === 'confirm') setConfirmIndex(c => Math.min((cf ? CONFIRM_OPTIONS[cf.action].length : 2) - 1, Math.max(0, c + dir)));
+    else if (sc === 'archive') setArchiveIndex(a => Math.min(Math.max(0, ar.length - 1), Math.max(0, a + dir)));
+    else if (sc === 'office') setOfficeIndex(o => Math.min(OFFICE_ITEMS.length - 1, Math.max(0, o + dir)));
+    else if (sc === 'price' && pe) {
+      // spinning fast moves in bigger jumps
+      const t = mono();
+      const w = wheelAt.current;
+      w.streak = t - w.at < 120 ? w.streak + 1 : 0;
+      w.at = t;
+      const mult = w.streak >= 10 ? 10 : w.streak >= 4 ? 4 : 1;
+      const next = { ...pe, value: Math.max(0, pe.value + dir * pe.step * mult) };
+      ref.current.priceEdit = next;
+      setPriceEdit(next);
+    }
+  }, []);
+
+  const openPrice = useCallback((job: string, purpose: PriceEdit['purpose'], start = 0) => {
+    const pe: PriceEdit = { job, value: start, step: 50, purpose };
+    ref.current.priceEdit = pe;
+    setPriceEdit(pe);
+    setScreen('price');
   }, []);
 
   const pushNow = useCallback(() => {
@@ -309,12 +476,30 @@ export default function App() {
       setJobIndex(i);
       if (r.kind === 'sync') pushNow();
       else if (r.kind === 'new') openKeyboard();
-      else {
+      else if (r.kind === 'studio') {
+        const inAt = ref.current.studioIn;
+        const nowIso = wallNow().toISOString();
+        if (!inAt) {
+          saveStudioIn(nowIso);
+          say('CLOCKED IN!');
+        } else {
+          saveStudioQueue([...ref.current.studioQueue, { id: newId(), in: inAt, out: nowIso, auto: false }]);
+          saveStudioIn(null);
+          say(`CLOCKED OUT ${clockHM(Date.parse(nowIso) - Date.parse(inAt))}`);
+          void sync();
+        }
+      } else if (r.kind === 'archive') {
+        setArchiveIndex(0);
+        setScreen('archive');
+      } else if (r.kind === 'office') {
+        setOfficeIndex(0);
+        setScreen('office');
+      } else {
         setTaskIndex(0);
         setScreen('tasks');
       }
     },
-    [openKeyboard, pushNow],
+    [openKeyboard, pushNow, saveStudioIn, saveStudioQueue, say, sync],
   );
 
   const pickTask = useCallback(
@@ -322,6 +507,10 @@ export default function App() {
       const { row: r, taskMenu: tm, pending: p } = ref.current;
       const item = tm[ti];
       if (!item) return;
+      if (item === SET_PRICE) {
+        openPrice(r.name, 'set', priceOf(r.name) ?? 0);
+        return;
+      }
       if (item === MARK_DONE || item === DELETE_JOB) {
         setConfirm({ action: item === DELETE_JOB ? 'delete' : 'done', job: r.name });
         setConfirmIndex(0);
@@ -341,13 +530,32 @@ export default function App() {
       setPending(null);
       setScreen('timer');
     },
-    [finalize, say],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [finalize, openPrice, say, prices, jobs],
   );
 
   const runConfirm = useCallback(
     (choice: number) => {
       const c = ref.current.confirm;
       if (!c) return;
+      if (c.action === 'reopen') {
+        if (choice === 0) {
+          setScreen('archive');
+          return;
+        }
+        if (choice === 2) {
+          openPrice(c.job, 'reopen', 0);
+          return;
+        }
+        persistList('doneJobs', ref.current.doneJobs.filter(n => norm(n) !== norm(c.job)));
+        saveReopens([...ref.current.reopenJobs.filter(r => norm(r.job) !== norm(c.job)), { job: c.job, bill: false, price: 0 }]);
+        say('BACK ON IT!');
+        setConfirm(null);
+        setJobIndex(2);
+        setScreen('jobs');
+        void sync();
+        return;
+      }
       if (choice === 0) {
         setScreen('tasks');
         return;
@@ -375,25 +583,69 @@ export default function App() {
         say('NICE WORK!');
       }
       setConfirm(null);
-      setJobIndex(1);
+      setJobIndex(2);
       setScreen('jobs');
       void sync();
     },
-    [finalize, persistList, saveQueue, say, sync],
+    [finalize, openPrice, persistList, saveQueue, saveReopens, say, sync],
   );
 
+  // knob press on the price dial
+  const savePrice = useCallback(() => {
+    const pe = ref.current.priceEdit;
+    if (!pe) return;
+    if (pe.purpose === 'reopen') {
+      persistList('doneJobs', ref.current.doneJobs.filter(n => norm(n) !== norm(pe.job)));
+      saveReopens([...ref.current.reopenJobs.filter(r => norm(r.job) !== norm(pe.job)), { job: pe.job, bill: true, price: pe.value }]);
+      say(`EXTRA ${money(pe.value)}!`);
+      setConfirm(null);
+      setJobIndex(2);
+      setScreen('jobs');
+    } else {
+      savePrices([...ref.current.prices.filter(p => norm(p.job) !== norm(pe.job)), { job: pe.job, price: pe.value }]);
+      say(`PRICED ${money(pe.value)}!`);
+      setScreen(pe.purpose === 'set' ? 'tasks' : 'jobs');
+    }
+    ref.current.priceEdit = null;
+    setPriceEdit(null);
+    void sync();
+  }, [persistList, savePrices, saveReopens, say, sync]);
+
+  const runOffice = useCallback(
+    (i: number) => {
+      const item = OFFICE_ITEMS[i];
+      if (!item) return;
+      officeRun.current = item.run;
+      say(item.run === 'report' ? 'MAKING YOUR PDF...' : 'MAKING INVOICES...', 8000);
+      setScreen('jobs');
+      void sync();
+    },
+    [say, sync],
+  );
+
+  const pickArchived = useCallback((i: number) => {
+    const a = ref.current.archived[i];
+    if (!a) return;
+    setConfirm({ action: 'reopen', job: a.name });
+    setConfirmIndex(0);
+    setScreen('confirm');
+  }, []);
+
   const select = useCallback(() => {
-    const { screen: sc, session: s, taskIndex: ti, confirmIndex: ci, safeIndex: si } = ref.current;
+    const { screen: sc, session: s, taskIndex: ti, confirmIndex: ci, safeIndex: si, archiveIndex: ai, officeIndex: oi } = ref.current;
     const now = mono();
     if (sc === 'jobs') openJob(si);
     else if (sc === 'tasks') pickTask(ti);
     else if (sc === 'confirm') runConfirm(ci);
+    else if (sc === 'price') savePrice();
+    else if (sc === 'archive') pickArchived(ai);
+    else if (sc === 'office') runOffice(oi);
     else if (sc === 'timer' && s) {
       const next = togglePause(s, now);
       setSession(next);
       void storePut('active', { job: next.job, task: next.task, kind: next.kind, ms: elapsedMs(next, now) });
     }
-  }, [openJob, pickTask, runConfirm]);
+  }, [openJob, pickArchived, pickTask, runConfirm, runOffice, savePrice]);
 
   const back = useCallback(() => {
     const { screen: sc, session: s } = ref.current;
@@ -408,7 +660,15 @@ export default function App() {
     } else if (sc === 'tasks') {
       setScreen('jobs');
     } else if (sc === 'confirm') {
-      setScreen('tasks');
+      setScreen(ref.current.confirm?.action === 'reopen' ? 'archive' : 'tasks');
+    } else if (sc === 'archive' || sc === 'office') {
+      setScreen('jobs');
+    } else if (sc === 'price') {
+      const pe = ref.current.priceEdit;
+      ref.current.priceEdit = null;
+      setPriceEdit(null);
+      // a new job just stays unpriced; a reopen goes back to the question
+      setScreen(pe?.purpose === 'set' ? 'tasks' : pe?.purpose === 'reopen' ? 'confirm' : 'jobs');
     }
   }, []);
 
@@ -424,7 +684,7 @@ export default function App() {
     }
     const existing = ref.current.allJobs.findIndex(j => norm(j.name) === norm(name));
     if (existing >= 0) {
-      setJobIndex(existing + 1);
+      setJobIndex(existing + 2);
       setScreen('jobs');
       return;
     }
@@ -432,11 +692,12 @@ export default function App() {
     persistList('deleteJobs', ref.current.deleteJobs.filter(n => norm(n) !== norm(name)));
     persistList('doneJobs', ref.current.doneJobs.filter(n => norm(n) !== norm(name)));
     persistList('newJobs', [...ref.current.newJobs, name]);
-    setJobIndex(ref.current.allJobs.length + 1);
-    setScreen('jobs');
+    setJobIndex(ref.current.allJobs.length + 2);
     say('NEW JOB! WOO');
     void sync();
-  }, [persistList, say, sync]);
+    // straight to the price dial; Back skips it
+    openPrice(name, 'new', 0);
+  }, [openPrice, persistList, say, sync]);
 
   const cancelDraft = useCallback(() => setScreen('jobs'), []);
 
@@ -454,7 +715,12 @@ export default function App() {
       } else if (['1', '2', '3', '4'].includes(e.key)) {
         e.preventDefault();
         setLastInput(mono());
-        pushNow();
+        const pe = ref.current.priceEdit;
+        if (ref.current.screen === 'price' && pe) {
+          const next = { ...pe, step: STEPS[Number(e.key) - 1]! };
+          ref.current.priceEdit = next;
+          setPriceEdit(next);
+        } else pushNow();
       }
     };
     const onWheel = (e: WheelEvent) => {
@@ -495,15 +761,21 @@ export default function App() {
   } else if (screen === 'tasks') line = rowKind === 'shop' ? 'SHOP STUFF?' : "WHAT'S THE TASK?";
   else if (screen === 'confirm') {
     mood = confirm?.action === 'delete' ? 'worried' : 'happy';
-    line = confirm?.action === 'delete' ? 'YOU SURE?!' : 'ALL DONE?';
-  } else if (pending) line = 'OOPS? 10S TO UNDO';
+    line = confirm?.action === 'delete' ? 'YOU SURE?!' : confirm?.action === 'reopen' ? 'BILL IT?' : 'ALL DONE?';
+  } else if (screen === 'price') {
+    mood = 'happy';
+    line = priceEdit?.purpose === 'reopen' ? 'EXTRA WORK $?' : 'HOW MUCH?';
+  } else if (screen === 'archive') line = 'OLD JOBS!';
+  else if (screen === 'office') line = 'PAPERWORK...';
+  else if (pending) line = 'OOPS? 10S TO UNDO';
   if (cheering) {
     line = cheering;
     if (mood === 'idle') mood = 'happy';
   }
   if (screen === 'jobs' && !cheering && !pending) line = allJobs.length ? 'PICK A JOB!' : 'ADD A JOB!';
 
-  const step = screen === 'jobs' || screen === 'keyboard' ? 0 : screen === 'tasks' || screen === 'confirm' ? 1 : 2;
+  const step = screen === 'jobs' || screen === 'keyboard' || screen === 'archive' || screen === 'office' ? 0 : screen === 'timer' ? 2 : 1;
+  const studioMs = studioIn ? wallNow().getTime() - Date.parse(studioIn) : 0;
   // one colour for the whole state, big enough to read across the shop
   const state: 'running' | 'paused' | 'danger' | 'idle' =
     screen === 'timer' ? (paused ? 'paused' : 'running') : screen === 'confirm' && confirm?.action === 'delete' ? 'danger' : 'idle';
@@ -528,9 +800,12 @@ export default function App() {
             <span className="text-[14px] text-dim">LUCKY CATALOG 8</span>
           </div>
           <div className={`flex items-center gap-2 text-[14px] ${statusOk ? 'text-muted' : 'text-bad'}`}>
-            {queue.length > 0 && <span className="bg-panel-2 px-2 py-0.5 text-hazard">{queue.length} WAITING</span>}
+            {studioIn && <span className="bg-[#1d3a6e] px-2 py-0.5 font-bold text-fg">IN {clockHM(studioMs)}</span>}
+            {queue.length + studioQueue.length > 0 && (
+              <span className="bg-panel-2 px-2 py-0.5 text-hazard">{queue.length + studioQueue.length} WAITING</span>
+            )}
             <span className={`inline-block h-[10px] w-[10px] ${statusOk ? 'bg-ok' : 'blink-dot bg-bad'}`} />
-            <span className="max-w-[230px] truncate uppercase">{status}</span>
+            <span className="max-w-[190px] truncate uppercase">{status}</span>
           </div>
         </header>
         <div className="hazard h-[5px]" />
@@ -571,8 +846,26 @@ export default function App() {
                   <Menu
                     items={rows.map(r => ({
                       label: r.name,
-                      detail: r.kind === 'new' || r.kind === 'sync' ? undefined : formatHours(totalFor(r.name)),
-                      tone: r.kind === 'new' || r.kind === 'sync' ? 'accent' : r.kind === 'shop' ? 'quiet' : 'normal',
+                      detail:
+                        r.kind === 'studio'
+                          ? studioIn
+                            ? clockHM(studioMs)
+                            : undefined
+                          : r.kind === 'archive'
+                            ? String(archived.length)
+                            : r.kind === 'job' || r.kind === 'shop'
+                              ? formatHours(totalFor(r.name))
+                              : undefined,
+                      tone:
+                        r.kind === 'studio'
+                          ? studioIn
+                            ? 'danger'
+                            : 'accent'
+                          : r.kind === 'new' || r.kind === 'sync'
+                            ? 'accent'
+                            : r.kind === 'shop' || r.kind === 'archive' || r.kind === 'office'
+                              ? 'quiet'
+                              : 'normal',
                     }))}
                     index={safeIndex}
                     onPick={openJob}
@@ -582,11 +875,19 @@ export default function App() {
 
               {screen === 'tasks' && (
                 <>
-                  <Title text={row.name} sub={rowKind === 'shop' ? 'NOT BILLED' : formatHours(totalFor(row.name))} />
+                  <Title
+                    text={row.name}
+                    sub={
+                      rowKind === 'shop'
+                        ? 'NOT BILLED'
+                        : `${priceOf(row.name) ? `${money(priceOf(row.name)!)} · ` : ''}${formatHours(totalFor(row.name))}`
+                    }
+                  />
                   <Menu
                     items={taskMenu.map(t => ({
                       label: t,
-                      tone: t === DELETE_JOB ? 'danger' : t === MARK_DONE ? 'accent' : 'normal',
+                      detail: t === SET_PRICE ? (priceOf(row.name) ? money(priceOf(row.name)!) : 'NONE') : undefined,
+                      tone: t === DELETE_JOB ? 'danger' : t === MARK_DONE || t === SET_PRICE ? 'accent' : 'normal',
                     }))}
                     index={taskIndex}
                     onPick={i => {
@@ -599,25 +900,90 @@ export default function App() {
 
               {screen === 'confirm' && confirm && (
                 <>
-                  <Title text={confirm.action === 'delete' ? 'Delete job?' : 'Mark done?'} />
+                  <Title text={confirm.action === 'delete' ? 'Delete job?' : confirm.action === 'reopen' ? 'Reopen job?' : 'Mark done?'} />
                   <p className="text-[18px] font-bold uppercase text-fg">{confirm.job}</p>
                   <p className="mb-3 mt-1 text-[15px] leading-snug text-muted">
                     {confirm.action === 'delete'
                       ? `ALL ${formatHours(totalFor(confirm.job)).toUpperCase()} LOGGED WILL BE ERASED. CAN'T BE UNDONE.`
-                      : 'LEAVES THE LIST. INVOICE DRAFT ON MONDAY. HOURS STAY.'}
+                      : confirm.action === 'reopen'
+                        ? 'ORIGINAL HOURS ARE KEPT SEPARATE. BILL THE EXTRA WORK?'
+                        : 'LEAVES THE LIST. INVOICE DRAFT ON MONDAY. HOURS STAY.'}
                   </p>
                   <Menu
-                    items={[
-                      { label: confirm.action === 'delete' ? 'Keep it' : 'Not yet', tone: 'normal' },
-                      {
-                        label: confirm.action === 'delete' ? 'Delete forever' : 'Mark done',
-                        tone: confirm.action === 'delete' ? 'danger' : 'accent',
-                      },
-                    ]}
+                    items={CONFIRM_OPTIONS[confirm.action].map((label, i) => ({
+                      label,
+                      tone: i === 0 ? 'normal' : confirm.action === 'delete' ? 'danger' : 'accent',
+                    }))}
                     index={confirmIndex}
                     onPick={i => {
                       setConfirmIndex(i);
                       runConfirm(i);
+                    }}
+                  />
+                </>
+              )}
+
+              {screen === 'price' && priceEdit && (
+                <div className="flex flex-1 flex-col">
+                  <Title text={priceEdit.purpose === 'reopen' ? 'Extra work price' : 'Job price'} sub={priceEdit.job} />
+                  <p className="mt-3 text-center text-[64px] font-bold leading-none tabular-nums text-hazard">{money(priceEdit.value)}</p>
+                  <div className="mt-5 flex justify-center gap-[8px]">
+                    {STEPS.map((st, i) => (
+                      <button
+                        type="button"
+                        key={st}
+                        onClick={() => {
+                          const next = { ...priceEdit, step: st };
+                          ref.current.priceEdit = next;
+                          setPriceEdit(next);
+                        }}
+                        className={`h-[46px] w-[86px] text-[19px] font-bold ${priceEdit.step === st ? 'bg-hazard text-hazard-ink' : 'bg-panel-2 text-fg'}`}
+                      >
+                        <span className="mr-1 text-[13px] text-dim">{i + 1}</span>${st}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mt-auto flex gap-[8px] pb-1">
+                    <button type="button" onClick={() => back()} className="h-[46px] flex-1 bg-panel-2 text-[19px] font-bold text-muted">
+                      {priceEdit.purpose === 'new' ? 'SKIP' : 'CANCEL'}
+                    </button>
+                    <button type="button" onClick={() => savePrice()} className="h-[46px] flex-1 bg-ok text-[19px] font-bold text-bg">
+                      SAVE
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {screen === 'archive' && (
+                <>
+                  <Title text="Archive" sub={archived.length ? `${archived.length} DONE` : 'EMPTY'} />
+                  {archived.length ? (
+                    <Menu
+                      items={archived.map(a => ({
+                        label: a.name,
+                        detail: `${a.price ? `${money(a.price)} · ` : ''}${formatHours(a.totalSeconds)}`,
+                      }))}
+                      index={archiveIndex}
+                      onPick={i => {
+                        setArchiveIndex(i);
+                        pickArchived(i);
+                      }}
+                    />
+                  ) : (
+                    <p className="text-[18px] text-muted">JOBS YOU MARK DONE SHOW UP HERE.</p>
+                  )}
+                </>
+              )}
+
+              {screen === 'office' && (
+                <>
+                  <Title text="Office" sub="SENT TO YOUR EMAIL" />
+                  <Menu
+                    items={OFFICE_ITEMS.map(o => ({ label: o.label, tone: 'accent' }))}
+                    index={officeIndex}
+                    onPick={i => {
+                      setOfficeIndex(i);
+                      runOffice(i);
                     }}
                   />
                 </>
@@ -661,7 +1027,13 @@ export default function App() {
           </div>
         ))}
         <div className="flex flex-1 items-center justify-center text-[15px] text-muted">
-          {screen === 'timer' ? 'PRESS = PAUSE · BACK = STOP' : screen === 'keyboard' ? 'TAP KEYS · BACK = CANCEL' : 'TOP BUTTONS = SEND TO SHEET'}
+          {screen === 'timer'
+            ? 'PRESS = PAUSE · BACK = STOP'
+            : screen === 'keyboard'
+              ? 'TAP KEYS · BACK = CANCEL'
+              : screen === 'price'
+                ? 'TURN = $ · PRESS = SAVE'
+                : 'TOP BUTTONS = SEND TO SHEET'}
         </div>
       </footer>
 

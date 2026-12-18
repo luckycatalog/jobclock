@@ -1,5 +1,12 @@
 # Jobo
 
+## 0.6.0
+
+- Price jobs on Jobo with the knob dial (right after adding a job, or Set price in its task list). Top buttons pick the step: $1, $10, $50, $500.
+- Archive: done jobs live here and can be reopened. Jobo asks whether to bill the extra work and for how much; the original hours are kept separate.
+- Studio clock: Clock in / Clock out at the top of the job list, separate from job and shop time. Forgetting to clock out closes it at midnight.
+- Office: email this week's PDF or make invoices right from Jobo.
+
 ## 0.5.0
 
 New Finishing task for jobs. Send to sheet: pick it at the bottom of the job list or press any top button to log the running clock so far and sync everything right away.

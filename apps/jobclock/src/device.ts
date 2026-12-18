@@ -88,7 +88,7 @@ export async function configGet(key: string): Promise<string> {
   return '';
 }
 
-export async function httpJson(url: string, method: 'get' | 'post', payload?: unknown): Promise<unknown> {
+export async function httpJson(url: string, method: 'get' | 'post', payload?: unknown, timeoutMs = 20_000): Promise<unknown> {
   const body = payload === undefined ? null : new TextEncoder().encode(JSON.stringify(payload));
   const res = await device().net.fetch({
     request: {
@@ -98,7 +98,7 @@ export async function httpJson(url: string, method: 'get' | 'post', payload?: un
       // text/plain keeps apps script from rejecting the body
       headers: payload === undefined ? [] : [{ name: 'Content-Type', value: 'text/plain;charset=utf-8' }],
       body,
-      timeoutMs: 20_000,
+      timeoutMs,
       redirect: 'follow',
     },
   });
@@ -148,4 +148,17 @@ export function today(): string {
     day: '2-digit',
   }).format(wallNow());
   return parts;
+}
+
+// the calendar day of an instant, in the phone's zone (yyyy-mm-dd)
+export function dayOf(d: Date): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+}
+
+// the last second of the local day an instant falls on
+export function endOfLocalDay(d: Date): Date {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: zone, hour: 'numeric', minute: 'numeric', second: 'numeric', hourCycle: 'h23' }).formatToParts(d);
+  const get = (t: string) => Number(parts.find(p => p.type === t)?.value ?? 0);
+  const intoDay = get('hour') * 3600 + get('minute') * 60 + get('second');
+  return new Date(d.getTime() + (86_399 - intoDay) * 1000);
 }

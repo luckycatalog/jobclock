@@ -23,7 +23,7 @@
 
 var SYNC_KEY = 'change-me';
 
-var TAB = { jobs: 'Jobs', log: 'Log', receipts: 'Receipts', weekly: 'Weekly', weeks: 'Weeks', settings: 'Settings' };
+var TAB = { jobs: 'Jobs', log: 'Log', receipts: 'Receipts', studio: 'Studio', weekly: 'Weekly', weeks: 'Weeks', settings: 'Settings' };
 var SHOP = 'Shop';
 
 // Only needed if this script is not attached to the sheet (made outside Extensions > Apps Script):
@@ -38,12 +38,19 @@ function ss_() {
 }
 
 // Jobs tab columns (1-based)
-var J = { job: 1, client: 2, email: 3, address: 4, price: 5, status: 6, completed: 7, hours: 8, materials: 9, rate: 10, invoice: 11, notes: 12 };
-var JOB_HEADERS = ['Job', 'Client', 'Client email', 'Client address', 'Price', 'Status', 'Completed', 'Hours', 'Materials (in price)', 'Effective $/hr', 'Invoice', 'Notes'];
+var J = { job: 1, client: 2, email: 3, address: 4, price: 5, status: 6, completed: 7, hours: 8, materials: 9, rate: 10, invoice: 11, notes: 12,
+  reopened: 13, hoursBefore: 14, billExtra: 15, extraPrice: 16, extraInvoice: 17 };
+var JOB_HEADERS = ['Job', 'Client', 'Client email', 'Client address', 'Price', 'Status', 'Completed', 'Hours', 'Materials (in price)', 'Effective $/hr', 'Invoice', 'Notes',
+  'Reopened', 'Hours before reopen', 'Bill extra work?', 'Extra price', 'Extra invoice'];
+
+// Studio tab: clock in / clock out at the physical studio, separate from job time
+var STUDIO_HEADERS = ['Date', 'Clock in', 'Clock out', 'Hours', 'Auto clock-out', 'ID'];
 
 // Receipts tab columns (1-based)
 var R = { date: 1, job: 2, vendor: 3, amount: 4, bill: 5, photo: 6, fileId: 7, notes: 8 };
 var RECEIPT_HEADERS = ['Date', 'Job', 'Vendor', 'Amount', 'Add to invoice?', 'Photo', 'File ID', 'Notes'];
+
+var WEEKS_HEADERS = ['Week starting', 'Total hours', 'Job hours', 'Shop hours', 'Materials spent', 'Jobs completed', 'Completed job revenue', 'Studio hours'];
 
 var Q = { job: 'Job', vendor: 'Vendor', amount: 'Amount', bill: 'Add to invoice?', notes: 'Notes', photo: 'Receipt photo' };
 
@@ -78,12 +85,17 @@ function setup() {
   var log = tab_(TAB.log, ['Date', 'Job', 'Task', 'Hours', 'Seconds', 'Type', 'ID', 'Logged at']);
   log.getRange('A2:A').setNumberFormat('yyyy-mm-dd');
 
+  var studio = tab_(TAB.studio, STUDIO_HEADERS);
+  studio.getRange('A2:A').setNumberFormat('yyyy-mm-dd');
+  studio.getRange('B2:C').setNumberFormat('h:mm am/pm');
+  ensureHeaders_();
+
   var receipts = tab_(TAB.receipts, RECEIPT_HEADERS);
   receipts.getRange('A2:A').setNumberFormat('yyyy-mm-dd');
   receipts.getRange('D2:D').setNumberFormat('$#,##0.00');
 
   tab_(TAB.weekly, ['Run the weekly report from the Apps Script, or wait for Sunday evening.']);
-  tab_(TAB.weeks, ['Week starting', 'Total hours', 'Job hours', 'Shop hours', 'Materials spent', 'Jobs completed', 'Completed job revenue']);
+  tab_(TAB.weeks, WEEKS_HEADERS);
 
   var settings = tab_(TAB.settings, ['Setting', 'Value']);
   if (settings.getLastRow() < 2) settings.getRange(2, 1, SETTINGS_DEFAULTS.length, 2).setValues(SETTINGS_DEFAULTS);
@@ -98,6 +110,20 @@ function setup() {
   installTriggers_();
   updateJobStats_();
   SpreadsheetApp.flush();
+}
+
+// newer versions add columns; this writes any missing headers without touching data.
+function ensureHeaders_() {
+  var ss = ss_();
+  var fix = function (name, headers) {
+    var sh = ss.getSheetByName(name);
+    if (!sh) return;
+    var have = sh.getRange(1, 1, 1, headers.length).getValues()[0];
+    if (have.join('|') !== headers.join('|')) sh.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold');
+  };
+  fix(TAB.jobs, JOB_HEADERS);
+  fix(TAB.weeks, WEEKS_HEADERS);
+  if (!ss.getSheetByName(TAB.studio)) tab_(TAB.studio, STUDIO_HEADERS);
 }
 
 function tab_(name, headers) {
@@ -154,7 +180,9 @@ function setSetting_(key, value) {
 function doGet(e) {
   var p = (e && e.parameter) || {};
   if (p.token !== SYNC_KEY) return reply_({ ok: false, error: 'wrong sync key' });
-  return reply_({ ok: true, jobs: activeJobs_() });
+  var names = activeJobs_().map(function (j) { return j.name; });
+  names.push(SHOP);
+  return reply_({ ok: true, jobs: activeJobs_(), names: names });
 }
 
 function doPost(e) {
@@ -174,17 +202,131 @@ function doPost(e) {
     var jobs = ss.getSheetByName(TAB.jobs);
     if (!log || !jobs) return reply_({ ok: false, error: 'run setup in the Apps Script first' });
 
+    ensureHeaders_();
+    if (body.action === 'receipt') {
+      addReceipt_(body);
+      updateJobStats_();
+      return reply_({ ok: true, saved: true });
+    }
+
     var added = addJobs_(jobs, body.newJobs || []);
+    var reopened = reopenJobs_(jobs, body.reopenJobs || []);
+    var priced = setPrices_(jobs, body.prices || []);
     var received = logEntries_(log, body.entries || []);
+    var studio = logStudio_(body.studio || []);
     var finished = markJobsDone_(jobs, body.doneJobs || []);
     var removed = deleteJobs_(jobs, log, body.deleteJobs || []);
-    if (received.length || added || finished || removed) updateJobStats_();
-    if (added || finished || removed) refreshJobChoices_();
+    if (received.length || added || finished || removed || reopened || priced) updateJobStats_();
+    if (added || finished || removed || reopened) refreshJobChoices_();
 
-    return reply_({ ok: true, received: received, jobs: activeJobs_() });
-  } finally {
+    var result = { ok: true, received: received, studio: studio, jobs: activeJobs_(), archive: archivedJobs_() };
     lock.releaseLock();
+    lock = null;
+    // office actions from Jobo run after the data above is in
+    if (body.run === 'report') { weeklyPdfNow(); result.ran = 'report'; }
+    if (body.run === 'invoices') { result.ran = 'invoices'; result.invoices = mondayInvoices() || 0; }
+    return reply_(result);
+  } finally {
+    if (lock) lock.releaseLock();
   }
+}
+
+// prices set on Jobo
+function setPrices_(jobs, list) {
+  if (!list.length || jobs.getLastRow() < 2) return 0;
+  var want = {};
+  list.forEach(function (p) { if (p && p.job) want[String(p.job).trim().toLowerCase()] = Number(p.price) || 0; });
+  var names = jobs.getRange(2, J.job, jobs.getLastRow() - 1, 1).getValues();
+  var count = 0;
+  names.forEach(function (r, i) {
+    var key = String(r[0]).trim().toLowerCase();
+    if (key in want) { jobs.getRange(i + 2, J.price).setValue(want[key]); count++; }
+  });
+  return count;
+}
+
+// a finished job pulled back from the archive. hours so far are kept as the original hours,
+// and Jobo says whether the extra work gets its own invoice (and for how much).
+function reopenJobs_(jobs, list) {
+  if (!list.length || jobs.getLastRow() < 2) return 0;
+  var want = {};
+  list.forEach(function (x) { if (x && x.job) want[String(x.job).trim().toLowerCase()] = x; });
+  var n = jobs.getLastRow() - 1;
+  var data = jobs.getRange(2, 1, n, JOB_HEADERS.length).getValues();
+  var secs = secondsByJob_();
+  var count = 0;
+  data.forEach(function (r, i) {
+    var name = String(r[J.job - 1]).trim();
+    var x = want[name.toLowerCase()];
+    if (!x) return;
+    var row = i + 2;
+    var prevExtra = r[J.extraInvoice - 1];
+    if (prevExtra) jobs.getRange(row, J.notes).setValue(String(r[J.notes - 1] || '') + ' | earlier extra invoice: ' + prevExtra);
+    jobs.getRange(row, J.status).setValue('Active');
+    jobs.getRange(row, J.completed).clearContent();
+    jobs.getRange(row, J.reopened).setValue(new Date());
+    jobs.getRange(row, J.hoursBefore).setValue(Math.round(((secs[name] || 0) / 3600) * 100) / 100);
+    jobs.getRange(row, J.billExtra).setValue(x.bill ? 'Yes' : 'No');
+    jobs.getRange(row, J.extraPrice).setValue(x.bill ? Number(x.price) || 0 : '');
+    jobs.getRange(row, J.extraInvoice).clearContent();
+    count++;
+  });
+  return count;
+}
+
+function archivedJobs_() {
+  var jobs = ss_().getSheetByName(TAB.jobs);
+  if (!jobs || jobs.getLastRow() < 2) return [];
+  var totals = secondsByJob_();
+  var out = [];
+  jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues().forEach(function (r) {
+    var name = String(r[J.job - 1]).trim();
+    if (!name || String(r[J.status - 1]).trim().toLowerCase() !== 'done') return;
+    var done = asDate_(r[J.completed - 1]);
+    out.push({ name: name, totalSeconds: totals[name] || 0, price: Number(r[J.price - 1]) || 0, completed: done ? done.getTime() : 0 });
+  });
+  out.sort(function (a, b) { return b.completed - a.completed; });
+  return out.slice(0, 40);
+}
+
+// studio clock in / out from Jobo, deduped by id
+function logStudio_(list) {
+  if (!list.length) return [];
+  var sheet = ss_().getSheetByName(TAB.studio);
+  var seen = {};
+  if (sheet.getLastRow() > 1) sheet.getRange(2, 6, sheet.getLastRow() - 1, 1).getValues().forEach(function (r) { seen[r[0]] = true; });
+  var got = [];
+  var rows = [];
+  list.forEach(function (x) {
+    if (!x || !x.id) return;
+    got.push(x.id);
+    if (seen[x.id]) return;
+    seen[x.id] = true;
+    var a = new Date(x['in']), b = new Date(x.out);
+    if (isNaN(a) || isNaN(b) || b <= a) return;
+    var day = new Date(a.getFullYear(), a.getMonth(), a.getDate());
+    rows.push([day, a, b, Math.round(((b - a) / 3600000) * 100) / 100, x.auto ? 'Yes' : '', x.id]);
+  });
+  if (rows.length) sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
+  return got;
+}
+
+// a receipt from the Siri shortcut (or anything else that posts one). the photo is optional.
+function addReceipt_(b) {
+  var amount = Number(String(b.amount || '').replace(/[^0-9.]/g, '')) || 0;
+  var job = String(b.job || SHOP).trim();
+  var bill = /^(y|yes|true|1)$/i.test(String(b.bill || '').trim()) ? 'Yes' : 'No';
+  var photoUrl = '', fileId = '';
+  if (b.photo) {
+    var biz = String(getSetting_('Business name') || 'Lucky Catalog 8');
+    var folder = child_(child_(DriveApp.getRootFolder(), biz), 'Receipts');
+    var stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HHmm');
+    var blob = Utilities.newBlob(Utilities.base64Decode(String(b.photo).replace(/^data:[^,]+,/, '')), b.photoType || 'image/jpeg', stamp + ' ' + job + '.jpg');
+    var file = folder.createFile(blob);
+    photoUrl = file.getUrl();
+    fileId = file.getId();
+  }
+  ss_().getSheetByName(TAB.receipts).appendRow([new Date(), job, String(b.vendor || ''), amount, bill, photoUrl, fileId, String(b.notes || '')]);
 }
 
 function addJobs_(jobs, names) {
@@ -287,7 +429,7 @@ function activeJobs_() {
       var name = String(r[J.job - 1]).trim();
       if (!name || name === SHOP) return;
       if (String(r[J.status - 1]).trim().toLowerCase() === 'done') return;
-      out.push({ name: name, totalSeconds: totals[name] || 0 });
+      out.push({ name: name, totalSeconds: totals[name] || 0, price: Number(r[J.price - 1]) || 0, extraPrice: String(r[J.billExtra - 1]) === 'Yes' ? Number(r[J.extraPrice - 1]) || 0 : 0, reopened: !!r[J.reopened - 1] });
     });
   }
   return out;
@@ -350,7 +492,7 @@ function updateJobStats_() {
     if (!name) return ['', '', ''];
     var hours = Math.round(((secs[name] || 0) / 3600) * 100) / 100;
     var mats = inPrice[name] || 0;
-    var price = Number(r[J.price - 1]) || 0;
+    var price = (Number(r[J.price - 1]) || 0) + (String(r[J.billExtra - 1]) === 'Yes' ? Number(r[J.extraPrice - 1]) || 0 : 0);
     var rate = hours > 0 && price > 0 ? Math.round(((price - mats) / hours) * 100) / 100 : '';
     return [hours, mats || '', rate];
   });
@@ -507,7 +649,7 @@ function sundayReport() {
 
   var revenue = done.reduce(function (a, d) { return a + d.price; }, 0);
   ss_().getSheetByName(TAB.weeks)
-    .appendRow([week.start, h(jobSecs + shopSecs), h(jobSecs), h(shopSecs), mats, done.length, revenue]);
+    .appendRow([week.start, h(jobSecs + shopSecs), h(jobSecs), h(shopSecs), mats, done.length, revenue, h(weekData_(week).studioSecs)]);
 
   var html = '<h2>Week of ' + label + '</h2>' +
     '<p><b>' + h(jobSecs + shopSecs) + 'h</b> total: ' + h(jobSecs) + 'h on jobs, ' + h(shopSecs) + 'h shop. Materials ' + money(mats) + '.</p>' +
@@ -539,7 +681,7 @@ function onOpen() {
 
 function weekData_(week) {
   var ss = ss_();
-  var d = { byJob: {}, jobDay: {}, shopByTask: {}, shopDay: [0, 0, 0, 0, 0, 0, 0], byDay: [0, 0, 0, 0, 0, 0, 0], jobSecs: 0, shopSecs: 0, receipts: [], mats: 0, done: [], active: [], info: {} };
+  var d = { studioSecs: 0, studioDay: [0, 0, 0, 0, 0, 0, 0], studioRows: [], byJob: {}, jobDay: {}, shopByTask: {}, shopDay: [0, 0, 0, 0, 0, 0, 0], byDay: [0, 0, 0, 0, 0, 0, 0], jobSecs: 0, shopSecs: 0, receipts: [], mats: 0, done: [], active: [], info: {} };
   var log = ss.getSheetByName(TAB.log);
   if (log.getLastRow() > 1) {
     log.getRange(2, 1, log.getLastRow() - 1, 6).getValues().forEach(function (r) {
@@ -561,6 +703,17 @@ function weekData_(week) {
       }
     });
   }
+  var studio = ss.getSheetByName(TAB.studio);
+  if (studio && studio.getLastRow() > 1) {
+    studio.getRange(2, 1, studio.getLastRow() - 1, 5).getValues().forEach(function (r) {
+      var day = asDate_(r[0]);
+      if (!day || day < week.start || day > week.end) return;
+      var secs = (Number(r[3]) || 0) * 3600;
+      d.studioSecs += secs;
+      d.studioDay[(day.getDay() + 6) % 7] += secs;
+      d.studioRows.push({ day: day, inAt: r[1], outAt: r[2], secs: secs, auto: String(r[4]) === 'Yes' });
+    });
+  }
   receiptRows_().forEach(function (r) {
     var day = asDate_(r.date);
     if (!day || day < week.start || day > week.end) return;
@@ -574,7 +727,7 @@ function weekData_(week) {
       if (!name) return;
       var day = asDate_(r[J.completed - 1]);
       var isDone = String(r[J.status - 1]).toLowerCase() === 'done';
-      var row = { name: name, client: r[J.client - 1], price: Number(r[J.price - 1]) || 0, hours: Number(r[J.hours - 1]) || 0, mats: Number(r[J.materials - 1]) || 0, rate: r[J.rate - 1], done: isDone, completed: day, doneThisWeek: isDone && day && day >= week.start && day <= week.end };
+      var row = { reopened: asDate_(r[J.reopened - 1]), hoursBefore: Number(r[J.hoursBefore - 1]) || 0, name: name, client: r[J.client - 1], price: Number(r[J.price - 1]) || 0, hours: Number(r[J.hours - 1]) || 0, mats: Number(r[J.materials - 1]) || 0, rate: r[J.rate - 1], done: isDone, completed: day, doneThisWeek: isDone && day && day >= week.start && day <= week.end };
       d.info[name] = row;
       if (row.doneThisWeek) d.done.push(row);
       else if (!isDone) d.active.push(row);
@@ -685,6 +838,9 @@ function weeklyPdf_(week) {
     if (info.done && info.rate !== '' && info.rate !== null) t.push([money(Number(info.rate)), 'Effective $/hr', BLUE]);
     else if (info.price && info.hours) t.push([money(info.price / info.hours), '$/hr so far', BLUE]);
     html += tiles(t);
+    if (info.reopened) {
+      html += '<p class="note">Reopened ' + Utilities.formatDate(info.reopened, tz, 'EEE MMM d') + '. Original work ' + info.hoursBefore + 'h, after reopening ' + (Math.round((info.hours - info.hoursBefore) * 100) / 100) + 'h.</p>';
+    }
     html += section('Time by task') + taskTable(tasks, GREEN);
     html += section('Time by day') + days(d.jobDay[j] || [0, 0, 0, 0, 0, 0, 0], GREEN);
     html += section('Material receipts') + receiptTable(receipts, false);
@@ -700,9 +856,26 @@ function weeklyPdf_(week) {
   html += section('Material receipts') + receiptTable(shopReceipts, false);
   html += close;
 
+  // ---- studio ----
+  html += header('Studio', 'Clocked in at the studio, separate from job and shop time', BLUE, first); first = false;
+  var studioDays = d.studioDay.filter(function (x) { return x > 0; }).length;
+  html += tiles([[hrs(d.studioSecs) + 'h', 'In the studio', BLUE], [String(studioDays), 'Days in', INK], [studioDays ? hrs(d.studioSecs / studioDays) + 'h' : '–', 'Average day', INK], [d.studioSecs ? Math.round(((d.jobSecs + d.shopSecs) / d.studioSecs) * 100) + '%' : '–', 'Of studio time logged on work', GREEN]]);
+  html += section('Time by day') + days(d.studioDay, BLUE);
+  html += section('Clock ins');
+  if (!d.studioRows.length) html += '<p class="muted">No studio time this week.</p>';
+  else {
+    html += '<table class="grid"><tr><th>Day</th><th>In</th><th>Out</th><th class="num">Hours</th></tr>';
+    d.studioRows.forEach(function (x) {
+      var t = function (v) { var dd = asDate_(v) || (v instanceof Date ? v : null); return dd ? Utilities.formatDate(dd, tz, 'h:mm a') : ''; };
+      html += '<tr><td>' + Utilities.formatDate(x.day, tz, 'EEE M/d') + '</td><td>' + t(x.inAt) + '</td><td>' + t(x.outAt) + (x.auto ? ' <span class="muted">(auto)</span>' : '') + '</td><td class="num">' + hrs(x.secs) + 'h</td></tr>';
+    });
+    html += '</table>';
+  }
+  html += close;
+
   // ---- everything ----
   html += header('Everything', 'Jobs and shop together', INK, first);
-  html += tiles([[hrs(d.jobSecs + d.shopSecs) + 'h', 'Total time', INK], [hrs(d.jobSecs) + 'h', 'On jobs', GREEN], [hrs(d.shopSecs) + 'h', 'Shop (not billed)', AMBER], [money(d.mats), 'Materials spent', RED], [String(d.done.length), 'Jobs finished', BLUE]]);
+  html += tiles([[hrs(d.studioSecs) + 'h', 'Studio (clocked in)', BLUE], [hrs(d.jobSecs + d.shopSecs) + 'h', 'Total logged', INK], [hrs(d.jobSecs) + 'h', 'On jobs', GREEN], [hrs(d.shopSecs) + 'h', 'Shop (not billed)', AMBER], [money(d.mats), 'Materials spent', RED], [String(d.done.length), 'Jobs finished', BLUE]]);
   // hourly rate, two ways. jobs finished this week: their price over all hours ever logged on them,
   // then the same with this week's shop time added on top.
   var doneHours = d.done.reduce(function (acc, x) { return acc + x.hours; }, 0);
@@ -788,7 +961,7 @@ function mondayInvoices() {
   updateJobStats_();
   var ss = ss_();
   var jobs = ss.getSheetByName(TAB.jobs);
-  if (jobs.getLastRow() < 2) return;
+  if (jobs.getLastRow() < 2) return 0;
   var data = jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues();
   var settings = settingsMap_();
   var receipts = receiptRows_();
@@ -796,30 +969,51 @@ function mondayInvoices() {
   var made = [];
   var folder = null;
 
-  data.forEach(function (r, i) {
-    var name = String(r[J.job - 1]).trim();
-    if (!name || String(r[J.status - 1]).toLowerCase() !== 'done' || r[J.invoice - 1]) return;
-    if (!folder) folder = invoiceFolder_(settings);
-
+  var nextNumber = function () {
     var number = String(settings['Invoice prefix'] || '') + String(settings['Next invoice number'] || 1001);
     settings['Next invoice number'] = Number(settings['Next invoice number'] || 1001) + 1;
     setSetting_('Next invoice number', settings['Next invoice number']);
-
-    var billed = receipts.filter(function (x) { return x.job === name && x.bill; });
-    var doc = buildInvoice_(settings, number, r, billed, tz);
-    var file = DriveApp.getFileById(doc.getId());
-    file.moveTo(folder);
-    var pdf = folder.createFile(file.getAs('application/pdf')).setName(doc.getName() + '.pdf');
-
-    jobs.getRange(i + 2, J.invoice).setFormula('=HYPERLINK("' + doc.getUrl() + '","' + number + '")');
+    return number;
+  };
+  var file = function (doc, number, name, row, col) {
+    var f = DriveApp.getFileById(doc.getId());
+    f.moveTo(folder);
+    var pdf = folder.createFile(f.getAs('application/pdf')).setName(doc.getName() + '.pdf');
+    jobs.getRange(row, col).setFormula('=HYPERLINK("' + doc.getUrl() + '","' + number + '")');
     made.push({ name: name, number: number, doc: doc.getUrl(), pdf: pdf.getUrl() });
+  };
+
+  data.forEach(function (r, i) {
+    var name = String(r[J.job - 1]).trim();
+    if (!name || String(r[J.status - 1]).toLowerCase() !== 'done') return;
+    var reopened = asDate_(r[J.reopened - 1]);
+
+    // the job itself, once
+    if (!r[J.invoice - 1]) {
+      if (!folder) folder = invoiceFolder_(settings);
+      var number = nextNumber();
+      var billed = receipts.filter(function (x) { return x.job === name && x.bill; });
+      file(buildInvoice_(settings, number, r, billed, tz), number, name, i + 2, J.invoice);
+    }
+
+    // extra work after a reopen, only when Jobo said to bill it
+    if (reopened && String(r[J.billExtra - 1]) === 'Yes' && !r[J.extraInvoice - 1]) {
+      if (!folder) folder = invoiceFolder_(settings);
+      var n2 = nextNumber();
+      var extraRow = r.slice();
+      extraRow[J.job - 1] = name + ' (additional work)';
+      extraRow[J.price - 1] = Number(r[J.extraPrice - 1]) || 0;
+      var later = receipts.filter(function (x) { var d = asDate_(x.date); return x.job === name && x.bill && d && d >= reopened; });
+      file(buildInvoice_(settings, n2, extraRow, later, tz), n2, name + ' (additional work)', i + 2, J.extraInvoice);
+    }
   });
 
-  if (!made.length) return;
+  if (!made.length) return 0;
   var html = '<h2>Invoice drafts ready to review</h2><ul>' + made.map(function (m) {
     return '<li><b>' + escape_(m.number) + '</b> · ' + escape_(m.name) + ' · <a href="' + m.doc + '">edit doc</a> · <a href="' + m.pdf + '">PDF</a></li>';
   }).join('') + '</ul><p>Nothing has been sent to clients. If you edit a doc, download a fresh PDF with File &gt; Download &gt; PDF.</p>';
   MailApp.sendEmail({ to: reportEmail_(), subject: made.length + ' invoice draft' + (made.length > 1 ? 's' : '') + ' ready', htmlBody: html });
+  return made.length;
 }
 
 function invoiceFolder_(settings) {
