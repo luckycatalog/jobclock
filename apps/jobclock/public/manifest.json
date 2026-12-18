@@ -1,7 +1,7 @@
 {
   "id": "01a28a63-ea9b-7aa1-8901-ad219c4153c6",
   "name": "Job Clock",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Pick a job and a task with the knob, and track billable and shop time to a Google Sheet.",
   "config": [
     {
