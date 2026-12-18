@@ -580,7 +580,8 @@ function weeklyPdf_(week) {
   var totalSecs = d.jobSecs + d.shopSecs;
 
   var bar = function (sec, max, color) {
-    var pct = max > 0 ? Math.max(2, Math.round((sec / max) * 100)) : 0;
+    if (!sec || !max) return '<table class="bar"><tr><td style="border-top:10px solid #e6e3dc"></td></tr></table>';
+    var pct = Math.max(2, Math.round((sec / max) * 100));
     // the PDF converter drops backgrounds, so bars are drawn with thick borders
     return '<table class="bar"><tr><td style="width:' + pct + '%;border-top:10px solid ' + color + '"></td><td style="width:' + (100 - pct) + '%;border-top:10px solid #e6e3dc"></td></tr></table>';
   };
