@@ -1,7 +1,7 @@
 {
   "$schema": "https://apps.bridgething.com/schemas/catalog/v1.json",
   "schema": "catalog.v1",
-  "updated_at": "2026-12-18T21:44:34.196Z",
+  "updated_at": "2026-12-18T23:23:51.520Z",
   "repo": {
     "name": "Layson Studio",
     "description": "Shop tools by Layson Studio.",
@@ -22,6 +22,20 @@
       "homepage": "https://github.com/luckycatalog/jobclock",
       "source": "https://github.com/luckycatalog/jobclock",
       "versions": [
+        {
+          "version": "0.6.0",
+          "released_at": "2026-12-18T23:23:51.502Z",
+          "download": {
+            "url": "https://luckycatalog.github.io/jobclock/r/01a28a63-ea9b-7aa1-8901-ad219c4153c6/0.6.0.zip",
+            "size": 109953,
+            "sha256": "025e2a7506027cc180b2ce08d5d2523455148991431e8be3722519d4dfe39746"
+          },
+          "permissions": [
+            "net.fetch"
+          ],
+          "min_libbridgething_version": "0.17.1",
+          "changelog": "- Price jobs on Jobo with the knob dial (right after adding a job, or Set price in its task list). Top buttons pick the step: $1, $10, $50, $500.\n- Archive: done jobs live here and can be reopened. Jobo asks whether to bill the extra work and for how much; the original hours are kept separate.\n- Studio clock: Clock in / Clock out at the top of the job list, separate from job and shop time. Forgetting to clock out closes it at midnight.\n- Office: email this week's PDF or make invoices right from Jobo."
+        },
         {
           "version": "0.5.0",
           "released_at": "2026-12-18T21:44:33.982Z",
