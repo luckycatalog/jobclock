@@ -24,7 +24,7 @@ import Keyboard from './Keyboard';
 import Mascot, { type Mood } from './Mascot';
 
 type Screen = 'jobs' | 'tasks' | 'timer' | 'keyboard' | 'confirm';
-type RowKind = Kind | 'new';
+type RowKind = Kind | 'new' | 'sync';
 type Confirm = { action: 'delete' | 'done'; job: string };
 
 interface Job {
@@ -59,6 +59,7 @@ const SAVE_EVERY_MS = 10_000;
 // long stints are logged in hourly slices so the sheet stays current while the clock runs
 const CHECKPOINT_MS = 60 * 60_000;
 const NEW_JOB = '+ New job';
+const SYNC_NOW = 'Send to sheet';
 const MARK_DONE = 'Mark job done';
 const DELETE_JOB = 'Delete job';
 
@@ -96,6 +97,7 @@ export default function App() {
     { name: NEW_JOB, kind: 'new' },
     ...allJobs.map(j => ({ name: j.name, kind: 'job' as RowKind })),
     { name: SHOP, kind: 'shop' },
+    { name: SYNC_NOW, kind: 'sync' },
   ];
   const safeIndex = Math.min(Math.max(jobIndex, 0), rows.length - 1);
   const row = rows[safeIndex]!;
@@ -275,6 +277,25 @@ export default function App() {
     else if (sc === 'confirm') setConfirmIndex(c => Math.min(1, Math.max(0, c + dir)));
   }, []);
 
+  const pushNow = useCallback(() => {
+    const now = mono();
+    const p = ref.current.pending;
+    if (p) {
+      ref.current.pending = null;
+      setPending(null);
+      finalize(p);
+    }
+    const s = ref.current.session;
+    if (s && elapsedMs(s, now) >= 10_000) {
+      enqueue(toEntry(s, now, newId(), today(), wallNow().toISOString()));
+      const rest: Session = { ...s, accumulatedMs: 0, runningSince: s.runningSince === null ? null : now };
+      ref.current.session = rest;
+      setSession(rest);
+    }
+    say('SENT TO SHEET!');
+    void sync();
+  }, [enqueue, finalize, say, sync]);
+
   const openKeyboard = useCallback(() => {
     setDraft('');
     setDraftError('');
@@ -286,13 +307,14 @@ export default function App() {
       const r = ref.current.rows[i];
       if (!r) return;
       setJobIndex(i);
-      if (r.kind === 'new') openKeyboard();
+      if (r.kind === 'sync') pushNow();
+      else if (r.kind === 'new') openKeyboard();
       else {
         setTaskIndex(0);
         setScreen('tasks');
       }
     },
-    [openKeyboard],
+    [openKeyboard, pushNow],
   );
 
   const pickTask = useCallback(
@@ -429,6 +451,10 @@ export default function App() {
         e.preventDefault();
         setLastInput(mono());
         back();
+      } else if (['1', '2', '3', '4'].includes(e.key)) {
+        e.preventDefault();
+        setLastInput(mono());
+        pushNow();
       }
     };
     const onWheel = (e: WheelEvent) => {
@@ -448,7 +474,7 @@ export default function App() {
       window.removeEventListener('wheel', onWheel);
       window.removeEventListener('pointerdown', onTouch);
     };
-  }, [back, move, select]);
+  }, [back, move, pushNow, select]);
 
   const now = mono();
   const queuedFor = (name: string) => queue.filter(e => e.job === name).reduce((a, e) => a + e.seconds, 0);
@@ -545,8 +571,8 @@ export default function App() {
                   <Menu
                     items={rows.map(r => ({
                       label: r.name,
-                      detail: r.kind === 'new' ? undefined : formatHours(totalFor(r.name)),
-                      tone: r.kind === 'new' ? 'accent' : r.kind === 'shop' ? 'quiet' : 'normal',
+                      detail: r.kind === 'new' || r.kind === 'sync' ? undefined : formatHours(totalFor(r.name)),
+                      tone: r.kind === 'new' || r.kind === 'sync' ? 'accent' : r.kind === 'shop' ? 'quiet' : 'normal',
                     }))}
                     index={safeIndex}
                     onPick={openJob}
@@ -635,7 +661,7 @@ export default function App() {
           </div>
         ))}
         <div className="flex flex-1 items-center justify-center text-[15px] text-muted">
-          {screen === 'timer' ? 'PRESS = PAUSE · BACK = STOP' : screen === 'keyboard' ? 'TAP KEYS · BACK = CANCEL' : 'TURN = MOVE · PRESS = PICK'}
+          {screen === 'timer' ? 'PRESS = PAUSE · BACK = STOP' : screen === 'keyboard' ? 'TAP KEYS · BACK = CANCEL' : 'TOP BUTTONS = SEND TO SHEET'}
         </div>
       </footer>
 

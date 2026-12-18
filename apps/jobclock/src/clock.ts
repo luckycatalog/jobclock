@@ -6,7 +6,7 @@ export const MIN_LOG_MS = 10_000;
 export type Kind = 'job' | 'shop';
 
 export const SHOP = 'Shop';
-export const JOB_TASKS = ['Prep', 'Fab', 'Install', 'Drive', 'Design', 'Material Run'] as const;
+export const JOB_TASKS = ['Prep', 'Fab', 'Finishing', 'Install', 'Drive', 'Design', 'Material Run'] as const;
 export const SHOP_TASKS = ['Admin', 'Quoting', 'Clean Up', 'Maintenance', 'Material Run', 'Drive'] as const;
 
 export function tasksFor(kind: Kind): readonly string[] {

@@ -1,5 +1,9 @@
 # Jobo
 
+## 0.5.0
+
+New Finishing task for jobs. Send to sheet: pick it at the bottom of the job list or press any top button to log the running clock so far and sync everything right away.
+
 ## 0.4.2
 
 Keep the PEW label inside the mascot panel.
