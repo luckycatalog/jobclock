@@ -143,3 +143,28 @@ S=4; keys=list(out)
 sheet=Image.new('RGBA',((W*S+12)*3,(H*S+12)*2),(32,86,50,255))
 for i,k in enumerate(keys): sheet.alpha_composite(Image.fromarray(out[k]).resize((W*S,H*S),Image.NEAREST),((i%3)*(W*S+12),(i//3)*(H*S+12)))
 sheet.save('sheet.png')
+
+# --- finger gun set (no hammer) ---
+def shifted_hand(dy, closed=False):
+    s=sil0.copy(); k=closed_eye(ink0) if closed else ink0.copy()
+    hand_s=np.zeros_like(s); hand_s[:,HAND_X:]=s[:,HAND_X:]
+    hand_k=np.zeros_like(k); hand_k[:,HAND_X:]=k[:,HAND_X:]
+    s[:,HAND_X:]=False; k[:,HAND_X:]=False
+    s|=np.roll(hand_s,dy,0); k|=np.roll(hand_k,dy,0)
+    # bridge the wrist so the arm stays joined after the hand moves
+    for x in range(HAND_X-3,HAND_X+3):
+        col=np.where(s[:,x])[0]
+    return render(s,k)
+def flash(img,cx,cy):
+    Y=np.array([255,206,64,255],np.uint8); L=np.array([255,246,196,255],np.uint8); O=np.array([255,140,40,255],np.uint8)
+    art=["....O....","..O.Y.O..","...YLY...","OYYLLLYYO","...YLY...","..O.Y.O..","....O...."]
+    for j,r in enumerate(art):
+        for i,c in enumerate(r):
+            x,y=cx+i,cy+j-3
+            if c!='.' and 0<=x<W and 0<=y<H and img[y,x,3]==0: img[y,x]={'Y':Y,'L':L,'O':O}[c]
+g={}
+g['idle']=render(sil0,ink0)
+g['blink']=render(sil0,closed_eye(ink0))
+r=shifted_hand(-2); flash(r,111,59); g['pew']=r
+g['rest']=render(sil0,closed_eye(ink0))
+for k,v in g.items(): Image.fromarray(v).save(f'g_{k}.png')

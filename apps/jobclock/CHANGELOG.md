@@ -1,8 +1,12 @@
 # Jobo
 
+## 0.4.1
+
+Back to finger guns (pew pew) instead of a hammer.
+
 ## 0.4.0
 
-Layout keeps clear of the knob. Bigger, brighter text. The mascot is traced from the original drawing and now swings a ball peen hammer while the clock runs and rests when paused. The mascot panel and the strip under the knob turn green when running and amber when paused.
+Layout keeps clear of the knob. Bigger, brighter text. The mascot is traced from the original drawing; it goes pew pew with its finger guns while the clock runs and naps when paused. The mascot panel and the strip under the knob turn green when running and amber when paused.
 
 ## 0.3.1
 

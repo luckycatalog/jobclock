@@ -156,6 +156,20 @@
   animation: shake 0.3s steps(2) infinite;
 }
 
+@keyframes pew {
+  0% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(22px);
+  }
+}
+.pew {
+  animation: pew 0.45s steps(4) forwards;
+}
+
 @keyframes zz {
   0% {
     opacity: 0;
@@ -190,5 +204,8 @@
   .zz,
   .blink-dot {
     animation: none;
+  }
+  .pew {
+    display: none;
   }
 }
