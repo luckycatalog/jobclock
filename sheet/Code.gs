@@ -26,6 +26,17 @@ var SYNC_KEY = 'change-me';
 var TAB = { jobs: 'Jobs', log: 'Log', receipts: 'Receipts', weekly: 'Weekly', weeks: 'Weeks', settings: 'Settings' };
 var SHOP = 'Shop';
 
+// Only needed if this script is not attached to the sheet (made outside Extensions > Apps Script):
+// paste the sheet's ID here (the long part of its URL between /d/ and /edit).
+var SHEET_ID = '';
+
+function ss_() {
+  var active = SpreadsheetApp.getActiveSpreadsheet();
+  if (active) return active;
+  if (!SHEET_ID) throw new Error('Set SHEET_ID near the top of the script to your sheet\'s ID.');
+  return SpreadsheetApp.openById(SHEET_ID);
+}
+
 // Jobs tab columns (1-based)
 var J = { job: 1, client: 2, email: 3, address: 4, price: 5, status: 6, completed: 7, hours: 8, materials: 9, rate: 10, invoice: 11, notes: 12 };
 var JOB_HEADERS = ['Job', 'Client', 'Client email', 'Client address', 'Price', 'Status', 'Completed', 'Hours', 'Materials (in price)', 'Effective $/hr', 'Invoice', 'Notes'];
@@ -54,7 +65,7 @@ var SETTINGS_DEFAULTS = [
 // ---------- setup ----------
 
 function setup() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = ss_();
   ss.setSpreadsheetTimeZone(Session.getScriptTimeZone());
 
   var jobs = tab_(TAB.jobs, JOB_HEADERS);
@@ -90,7 +101,7 @@ function setup() {
 }
 
 function tab_(name, headers) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = ss_();
   var sheet = ss.getSheetByName(name) || ss.insertSheet(name);
   if (sheet.getLastRow() === 0) {
     sheet.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold');
@@ -101,17 +112,19 @@ function tab_(name, headers) {
 
 function installTriggers_() {
   ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = ss_();
   ScriptApp.newTrigger('hourly').timeBased().everyHours(1).create();
   ScriptApp.newTrigger('sundayReport').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(19).create();
   ScriptApp.newTrigger('mondayInvoices').timeBased().onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(7).create();
   ScriptApp.newTrigger('onReceipt').forSpreadsheet(ss).onFormSubmit().create();
+  // a script that isn't attached to the sheet doesn't get onEdit for free
+  if (!SpreadsheetApp.getActiveSpreadsheet()) ScriptApp.newTrigger('onEdit').forSpreadsheet(ss).onEdit().create();
 }
 
 // ---------- settings ----------
 
 function settingsMap_() {
-  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(TAB.settings);
+  var sheet = ss_().getSheetByName(TAB.settings);
   var out = {};
   if (!sheet || sheet.getLastRow() < 2) return out;
   sheet.getRange(2, 1, sheet.getLastRow() - 1, 2).getValues().forEach(function (r) { out[String(r[0]).trim()] = r[1]; });
@@ -124,7 +137,7 @@ function getSetting_(key) {
 }
 
 function setSetting_(key, value) {
-  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(TAB.settings);
+  var sheet = ss_().getSheetByName(TAB.settings);
   var last = sheet.getLastRow();
   var keys = last > 1 ? sheet.getRange(2, 1, last - 1, 1).getValues() : [];
   for (var i = 0; i < keys.length; i++) {
@@ -156,7 +169,7 @@ function doPost(e) {
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
-    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var ss = ss_();
     var log = ss.getSheetByName(TAB.log);
     var jobs = ss.getSheetByName(TAB.jobs);
     if (!log || !jobs) return reply_({ ok: false, error: 'run setup in the Apps Script first' });
@@ -265,7 +278,7 @@ function logEntries_(log, entries) {
 }
 
 function activeJobs_() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = ss_();
   var jobs = ss.getSheetByName(TAB.jobs);
   var totals = secondsByJob_();
   var out = [];
@@ -294,7 +307,7 @@ function jobNames_(jobs) {
 }
 
 function secondsByJob_() {
-  var log = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(TAB.log);
+  var log = ss_().getSheetByName(TAB.log);
   var totals = {};
   if (log && log.getLastRow() > 1) {
     log.getRange(2, 2, log.getLastRow() - 1, 4).getValues().forEach(function (r) {
@@ -306,7 +319,7 @@ function secondsByJob_() {
 }
 
 function receiptRows_() {
-  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(TAB.receipts);
+  var sheet = ss_().getSheetByName(TAB.receipts);
   if (!sheet || sheet.getLastRow() < 2) return [];
   return sheet.getRange(2, 1, sheet.getLastRow() - 1, RECEIPT_HEADERS.length).getValues().map(function (r) {
     return {
@@ -324,7 +337,7 @@ function receiptRows_() {
 
 // hours, materials kept inside the price, and effective $/hr, written as values so they never break.
 function updateJobStats_() {
-  var jobs = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(TAB.jobs);
+  var jobs = ss_().getSheetByName(TAB.jobs);
   if (!jobs || jobs.getLastRow() < 2) return;
   var n = jobs.getLastRow() - 1;
   var data = jobs.getRange(2, 1, n, JOB_HEADERS.length).getValues();
@@ -380,7 +393,7 @@ function ensureForm_() {
     bill.setChoices([bill.createChoice('No'), bill.createChoice('Yes')]);
     bill.setHelpText('No: materials are included in the job price. Yes: add this receipt to the invoice.');
     form.addParagraphTextItem().setTitle(Q.notes);
-    form.setDestination(FormApp.DestinationType.SPREADSHEET, SpreadsheetApp.getActiveSpreadsheet().getId());
+    form.setDestination(FormApp.DestinationType.SPREADSHEET, ss_().getId());
     setSetting_('Receipt form id', form.getId());
     setSetting_('Receipt form', form.getPublishedUrl());
   }
@@ -404,7 +417,7 @@ function onReceipt(e) {
   var first = function (k) { return v[k] && v[k].length ? String(v[k][0]) : ''; };
   var photo = first(Q.photo);
   var match = /[-\w]{25,}/.exec(photo);
-  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(TAB.receipts);
+  var sheet = ss_().getSheetByName(TAB.receipts);
   sheet.appendRow([
     new Date(),
     first(Q.job),
@@ -429,7 +442,7 @@ function sundayReport() {
   var shopByTask = {};
   var jobSecs = 0;
   var shopSecs = 0;
-  var log = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(TAB.log);
+  var log = ss_().getSheetByName(TAB.log);
   if (log.getLastRow() > 1) {
     log.getRange(2, 1, log.getLastRow() - 1, 6).getValues().forEach(function (r) {
       var day = asDate_(r[0]);
@@ -458,7 +471,7 @@ function sundayReport() {
   });
 
   var done = [];
-  var jobsSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(TAB.jobs);
+  var jobsSheet = ss_().getSheetByName(TAB.jobs);
   if (jobsSheet.getLastRow() > 1) {
     jobsSheet.getRange(2, 1, jobsSheet.getLastRow() - 1, JOB_HEADERS.length).getValues().forEach(function (r) {
       var day = asDate_(r[J.completed - 1]);
@@ -485,7 +498,7 @@ function sundayReport() {
   done.forEach(function (d) {
     rows.push([d.name, money(d.price) + ' · ' + d.hours + 'h total · materials in price ' + money(d.mats) + (d.rate !== '' ? ' · ' + money(d.rate) + '/hr' : '')]);
   });
-  var weekly = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(TAB.weekly);
+  var weekly = ss_().getSheetByName(TAB.weekly);
   weekly.clear();
   weekly.getRange(1, 1, rows.length, 2).setValues(rows);
   weekly.getRange(1, 1).setFontWeight('bold').setFontSize(14);
@@ -493,7 +506,7 @@ function sundayReport() {
   weekly.setColumnWidth(2, 640);
 
   var revenue = done.reduce(function (a, d) { return a + d.price; }, 0);
-  SpreadsheetApp.getActiveSpreadsheet().getSheetByName(TAB.weeks)
+  ss_().getSheetByName(TAB.weeks)
     .appendRow([week.start, h(jobSecs + shopSecs), h(jobSecs), h(shopSecs), mats, done.length, revenue]);
 
   var html = '<h2>Week of ' + label + '</h2>' +
@@ -501,7 +514,7 @@ function sundayReport() {
     '<table cellpadding="4">' + rows.slice(7).map(function (r) {
       return '<tr><td><b>' + escape_(String(r[0])) + '</b></td><td>' + escape_(String(r[1])) + '</td></tr>';
     }).join('') + '</table>' +
-    '<p><a href="' + SpreadsheetApp.getActiveSpreadsheet().getUrl() + '">Open the sheet</a></p>';
+    '<p><a href="' + ss_().getUrl() + '">Open the sheet</a></p>';
   var pdf = weeklyPdf_(week);
   MailApp.sendEmail({ to: reportEmail_(), subject: getSetting_('Business name') + ' · week of ' + label, htmlBody: html + '<p>The full report is attached as a PDF.</p>', attachments: [pdf] });
 }
@@ -514,7 +527,7 @@ function weeklyPdfNow() {
   var pdf = weeklyPdf_(weekRange_(new Date()));
   var label = pdf.getName().replace(/\.pdf$/, '');
   MailApp.sendEmail({ to: reportEmail_(), subject: label + ' (so far)', htmlBody: '<p>This week so far is attached.</p>', attachments: [pdf] });
-  try { SpreadsheetApp.getActiveSpreadsheet().toast('Weekly PDF emailed and saved to Drive', 'Jobo', 5); } catch (e) {}
+  try { ss_().toast('Weekly PDF emailed and saved to Drive', 'Jobo', 5); } catch (e) {}
 }
 
 function onOpen() {
@@ -525,7 +538,7 @@ function onOpen() {
 }
 
 function weekData_(week) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = ss_();
   var d = { byJob: {}, jobDay: {}, shopByTask: {}, shopDay: [0, 0, 0, 0, 0, 0, 0], byDay: [0, 0, 0, 0, 0, 0, 0], jobSecs: 0, shopSecs: 0, receipts: [], mats: 0, done: [], active: [], info: {} };
   var log = ss.getSheetByName(TAB.log);
   if (log.getLastRow() > 1) {
@@ -773,7 +786,7 @@ function weekRange_(now) {
 
 function mondayInvoices() {
   updateJobStats_();
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = ss_();
   var jobs = ss.getSheetByName(TAB.jobs);
   if (jobs.getLastRow() < 2) return;
   var data = jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues();
