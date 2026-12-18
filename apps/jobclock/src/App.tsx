@@ -408,8 +408,12 @@ export default function App() {
       {screen === 'keyboard' && (
         <Keyboard
           value={draft}
-          onChange={v => {
-            setDraft(v);
+          onChange={update => {
+            setDraft(v => {
+              const next = update(v);
+              ref.current.draft = next;
+              return next;
+            });
             setDraftError('');
           }}
           onSave={saveDraft}

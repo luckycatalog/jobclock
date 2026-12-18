@@ -18,7 +18,7 @@ export default function Keyboard({
   error,
 }: {
   value: string;
-  onChange: (v: string) => void;
+  onChange: (update: (v: string) => string) => void;
   onSave: () => void;
   onCancel: () => void;
   error: string;
@@ -62,15 +62,15 @@ export default function Keyboard({
       <div className="mt-1 flex flex-col gap-[6px]">
         {ROWS.map(row => (
           <div key={row} className="flex justify-center gap-[6px]">
-            {[...row].map(ch => key(ch, () => onChange(typed(value, ch)), 'w-[66px]'))}
+            {[...row].map(ch => key(ch, () => onChange(v => typed(v, ch)), 'w-[66px]'))}
           </div>
         ))}
         <div className="flex justify-center gap-[6px]">
           {key('Cancel', onCancel, 'w-[120px] text-[18px] text-muted')}
-          {key('-', () => onChange(value.length < MAX_NAME ? value + '-' : value), 'w-[66px]')}
-          {key('&', () => onChange(value.length < MAX_NAME ? value + '&' : value), 'w-[66px]')}
-          {key('Space', () => onChange(value && !value.endsWith(' ') && value.length < MAX_NAME ? value + ' ' : value), 'w-[200px] text-[18px]')}
-          {key('⌫', () => onChange(value.slice(0, -1)), 'w-[90px]')}
+          {key('-', () => onChange(v => (v.length < MAX_NAME ? v + '-' : v)), 'w-[66px]')}
+          {key('&', () => onChange(v => (v.length < MAX_NAME ? v + '&' : v)), 'w-[66px]')}
+          {key('Space', () => onChange(v => (v && !v.endsWith(' ') && v.length < MAX_NAME ? v + ' ' : v)), 'w-[200px] text-[18px]')}
+          {key('⌫', () => onChange(v => v.slice(0, -1)), 'w-[90px]')}
           {key('Save', onSave, 'w-[130px] bg-brass text-[20px] text-[#1a1712]')}
         </div>
       </div>
