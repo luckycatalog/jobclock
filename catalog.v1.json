@@ -1,7 +1,7 @@
 {
   "$schema": "https://apps.bridgething.com/schemas/catalog/v1.json",
   "schema": "catalog.v1",
-  "updated_at": "2026-12-18T19:31:09.655Z",
+  "updated_at": "2026-12-18T19:32:47.765Z",
   "repo": {
     "name": "Layson Studio",
     "description": "Shop tools by Layson Studio.",
@@ -22,6 +22,20 @@
       "homepage": "https://github.com/luckycatalog/jobclock",
       "source": "https://github.com/luckycatalog/jobclock",
       "versions": [
+        {
+          "version": "0.2.1",
+          "released_at": "2026-12-18T19:32:47.735Z",
+          "download": {
+            "url": "https://luckycatalog.github.io/jobclock/r/01a28a63-ea9b-7aa1-8901-ad219c4153c6/0.2.1.zip",
+            "size": 91484,
+            "sha256": "ae822a315fbfc192986b9f57570f10ce82228743a8eda7eff5f0733fb0c8b407"
+          },
+          "permissions": [
+            "net.fetch"
+          ],
+          "min_libbridgething_version": "0.17.1",
+          "changelog": "Fast typing on the on-screen keyboard no longer drops letters."
+        },
         {
           "version": "0.2.0",
           "released_at": "2026-12-18T19:31:09.158Z",
