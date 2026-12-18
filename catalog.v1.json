@@ -1,7 +1,7 @@
 {
   "$schema": "https://apps.bridgething.com/schemas/catalog/v1.json",
   "schema": "catalog.v1",
-  "updated_at": "2026-12-18T20:45:10.503Z",
+  "updated_at": "2026-12-18T21:20:02.357Z",
   "repo": {
     "name": "Layson Studio",
     "description": "Shop tools by Layson Studio.",
@@ -22,6 +22,20 @@
       "homepage": "https://github.com/luckycatalog/jobclock",
       "source": "https://github.com/luckycatalog/jobclock",
       "versions": [
+        {
+          "version": "0.4.0",
+          "released_at": "2026-12-18T21:20:02.340Z",
+          "download": {
+            "url": "https://luckycatalog.github.io/jobclock/r/01a28a63-ea9b-7aa1-8901-ad219c4153c6/0.4.0.zip",
+            "size": 112618,
+            "sha256": "6c7c84022af193ef3324ca452287222681f857a07dda073b926b4934ed81adb6"
+          },
+          "permissions": [
+            "net.fetch"
+          ],
+          "min_libbridgething_version": "0.17.1",
+          "changelog": "Layout keeps clear of the knob. Bigger, brighter text. The mascot is traced from the original drawing and now swings a ball peen hammer while the clock runs and rests when paused. The mascot panel and the strip under the knob turn green when running and amber when paused."
+        },
         {
           "version": "0.3.1",
           "released_at": "2026-12-18T20:45:10.485Z",

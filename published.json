@@ -35,6 +35,12 @@
       "sha256": "a889d9fcafe4c7bd22854babbe92dfa73abb307b7468d9d9bb445531859c032c",
       "size": 103814,
       "file": "r/01a28a63-ea9b-7aa1-8901-ad219c4153c6/0.3.1.zip"
+    },
+    "0.4.0": {
+      "released_at": "2026-12-18T21:20:02.340Z",
+      "sha256": "6c7c84022af193ef3324ca452287222681f857a07dda073b926b4934ed81adb6",
+      "size": 112618,
+      "file": "r/01a28a63-ea9b-7aa1-8901-ad219c4153c6/0.4.0.zip"
     }
   }
 }
