@@ -1,7 +1,7 @@
 {
   "$schema": "https://apps.bridgething.com/schemas/catalog/v1.json",
   "schema": "catalog.v1",
-  "updated_at": "2026-12-18T21:23:27.400Z",
+  "updated_at": "2026-12-18T21:44:34.196Z",
   "repo": {
     "name": "Layson Studio",
     "description": "Shop tools by Layson Studio.",
@@ -22,6 +22,20 @@
       "homepage": "https://github.com/luckycatalog/jobclock",
       "source": "https://github.com/luckycatalog/jobclock",
       "versions": [
+        {
+          "version": "0.5.0",
+          "released_at": "2026-12-18T21:44:33.982Z",
+          "download": {
+            "url": "https://luckycatalog.github.io/jobclock/r/01a28a63-ea9b-7aa1-8901-ad219c4153c6/0.5.0.zip",
+            "size": 107648,
+            "sha256": "b4711f58382781d59535eebd979cc8d03a5bf7cb35cb11c4f3391391b3dc9a0f"
+          },
+          "permissions": [
+            "net.fetch"
+          ],
+          "min_libbridgething_version": "0.17.1",
+          "changelog": "New Finishing task for jobs. Send to sheet: pick it at the bottom of the job list or press any top button to log the running clock so far and sync everything right away."
+        },
         {
           "version": "0.4.2",
           "released_at": "2026-12-18T21:23:27.384Z",
