@@ -1,4 +1,8 @@
-# Job Clock
+# Jobo
+
+## 0.3.0
+
+Renamed to Jobo. New cute industrial look with the Lucky Catalog 8 star mascot. Selected rows keep the same text size. Mark jobs done or delete them (with all their hours) right on the device.
 
 ## 0.2.2
 

@@ -163,8 +163,10 @@ function doPost(e) {
 
     var added = addJobs_(jobs, body.newJobs || []);
     var received = logEntries_(log, body.entries || []);
-    if (received.length || added) updateJobStats_();
-    if (added) refreshJobChoices_();
+    var finished = markJobsDone_(jobs, body.doneJobs || []);
+    var removed = deleteJobs_(jobs, log, body.deleteJobs || []);
+    if (received.length || added || finished || removed) updateJobStats_();
+    if (added || finished || removed) refreshJobChoices_();
 
     return reply_({ ok: true, received: received, jobs: activeJobs_() });
   } finally {
@@ -188,6 +190,50 @@ function addJobs_(jobs, names) {
     added++;
   });
   return added;
+}
+
+// marked done on the Car Thing: same as picking Done in the Status column.
+function markJobsDone_(jobs, names) {
+  if (!names.length || jobs.getLastRow() < 2) return 0;
+  var want = {};
+  names.forEach(function (n) { want[String(n).trim().toLowerCase()] = true; });
+  var n = jobs.getLastRow() - 1;
+  var data = jobs.getRange(2, 1, n, JOB_HEADERS.length).getValues();
+  var count = 0;
+  data.forEach(function (r, i) {
+    if (!want[String(r[J.job - 1]).trim().toLowerCase()]) return;
+    if (String(r[J.status - 1]).toLowerCase() !== 'done') jobs.getRange(i + 2, J.status).setValue('Done');
+    if (!r[J.completed - 1]) jobs.getRange(i + 2, J.completed).setValue(new Date());
+    count++;
+  });
+  return count;
+}
+
+// deleted on the Car Thing: the job row and every hour logged against it are removed. receipts stay.
+function deleteJobs_(jobs, log, names) {
+  if (!names.length) return 0;
+  var gone = {};
+  names.forEach(function (n) { gone[String(n).trim().toLowerCase()] = true; });
+  var hit = function (v) { return gone[String(v).trim().toLowerCase()] === true; };
+  var count = 0;
+  for (var r = jobs.getLastRow(); r >= 2; r--) {
+    if (hit(jobs.getRange(r, J.job).getValue())) {
+      jobs.deleteRow(r);
+      count++;
+    }
+  }
+  var last = log.getLastRow();
+  if (last > 1) {
+    var width = log.getLastColumn();
+    var rows = log.getRange(2, 1, last - 1, width).getValues();
+    var keep = rows.filter(function (row) { return !(hit(row[1]) && String(row[5]) !== 'Shop'); });
+    if (keep.length !== rows.length) {
+      log.getRange(2, 1, last - 1, width).clearContent();
+      if (keep.length) log.getRange(2, 1, keep.length, width).setValues(keep);
+      count++;
+    }
+  }
+  return count;
 }
 
 function logEntries_(log, entries) {

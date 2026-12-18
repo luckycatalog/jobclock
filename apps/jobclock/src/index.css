@@ -1,18 +1,35 @@
 @import "tailwindcss";
 
-@theme {
-  --color-bg: #0b0c0d;
-  --color-fg: #f2ede4;
-  --color-muted: #9a958c;
-  --color-dim: #5b5852;
-  --color-brass: #d9a441;
-  --color-brass-soft: color-mix(in srgb, #d9a441 16%, transparent);
-  --color-rule: color-mix(in srgb, #f2ede4 12%, transparent);
-  --color-ok: #6fcf7f;
-  --color-warn: #e8a04a;
+@font-face {
+  font-family: "Silkscreen";
+  font-weight: 400;
+  font-display: block;
+  src: url("./fonts/Silkscreen-400.woff2") format("woff2");
+}
 
-  --font-display: system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+@font-face {
+  font-family: "Silkscreen";
+  font-weight: 700;
+  font-display: block;
+  src: url("./fonts/Silkscreen-700.woff2") format("woff2");
+}
+
+@theme {
+  --color-bg: #111315;
+  --color-panel: #1a1d21;
+  --color-panel-2: #22262b;
+  --color-edge: #31363d;
+  --color-rivet: #454c55;
+  --color-fg: #ebe6da;
+  --color-muted: #8d9199;
+  --color-dim: #5d6168;
+  --color-hazard: #f5b82e;
+  --color-hazard-ink: #1a1506;
+  --color-ok: #74d283;
+  --color-warn: #f5b82e;
+  --color-bad: #ea5a43;
+
+  --font-pixel: "Silkscreen", ui-monospace, monospace;
 }
 
 @layer base {
@@ -28,11 +45,119 @@
   body {
     background: var(--color-bg);
     color: var(--color-fg);
-    font-family: var(--font-display);
+    font-family: var(--font-pixel);
     width: 800px;
     height: 480px;
     margin: 0;
     overflow: hidden;
     overscroll-behavior: none;
+  }
+
+  img.pixel {
+    image-rendering: pixelated;
+  }
+}
+
+/* a riveted steel plate */
+.plate {
+  position: relative;
+  background: var(--color-panel);
+  border: 2px solid var(--color-edge);
+  box-shadow: inset 0 -3px 0 #0c0d0f;
+}
+.plate::before,
+.plate::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  width: 6px;
+  height: 6px;
+  background: var(--color-rivet);
+  box-shadow: 0 calc(100% + 0px) 0 transparent;
+}
+.plate::before {
+  left: 6px;
+}
+.plate::after {
+  right: 6px;
+}
+
+.pegboard {
+  background-color: #191c20;
+  background-image: radial-gradient(#2a2f35 1.6px, transparent 1.7px);
+  background-size: 16px 16px;
+  background-position: 4px 4px;
+}
+
+.hazard {
+  background: repeating-linear-gradient(-45deg, var(--color-hazard) 0 8px, #111315 8px 16px);
+}
+
+@keyframes bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+.bob {
+  animation: bob 1.2s steps(2, jump-none) infinite;
+}
+.bob-fast {
+  animation: bob 0.5s steps(2, jump-none) infinite;
+}
+
+@keyframes pew {
+  0% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(26px) scale(1.4);
+  }
+}
+.pew {
+  animation: pew 0.6s steps(4) forwards;
+}
+
+@keyframes zz {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0);
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(14px, -26px);
+  }
+}
+.zz {
+  animation: zz 2.4s steps(6) infinite;
+}
+
+@keyframes blink-dot {
+  50% {
+    opacity: 0;
+  }
+}
+.blink-dot {
+  animation: blink-dot 1s steps(1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bob,
+  .bob-fast,
+  .zz,
+  .blink-dot {
+    animation: none;
+  }
+  .pew {
+    animation: none;
+    opacity: 0;
   }
 }

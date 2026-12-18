@@ -1,8 +1,8 @@
 {
   "id": "01a28a63-ea9b-7aa1-8901-ad219c4153c6",
-  "name": "Job Clock",
-  "version": "0.2.2",
-  "description": "Pick a job and a task with the knob, and track billable and shop time to a Google Sheet.",
+  "name": "Jobo",
+  "version": "0.3.0",
+  "description": "Jobo: a job and billing timer for the knob, with add, finish and delete jobs on the device, synced to a Google Sheet.",
   "config": [
     {
       "type": "string",
@@ -21,6 +21,11 @@
       }
     }
   ],
-  "permissions": ["net.fetch"],
-  "art": { "heroPx": 248, "thumbPx": 96 }
+  "permissions": [
+    "net.fetch"
+  ],
+  "art": {
+    "heroPx": 248,
+    "thumbPx": 96
+  }
 }

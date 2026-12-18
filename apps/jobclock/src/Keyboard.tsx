@@ -45,7 +45,7 @@ export default function Keyboard({
         e.preventDefault();
         action();
       }}
-      className={`flex h-[50px] items-center justify-center rounded-md bg-[#1d1e20] text-[22px] font-semibold text-fg active:bg-brass active:text-[#1a1712] ${extra}`}
+      className={`flex h-[50px] items-center justify-center rounded-md bg-panel-2 text-[20px] font-bold text-fg active:bg-hazard active:text-[#1a1712] ${extra}`}
     >
       {label}
     </button>
@@ -53,9 +53,9 @@ export default function Keyboard({
 
   return (
     <div className="flex flex-1 flex-col">
-      <div className="mt-3 flex h-[58px] items-center rounded-lg border-2 border-brass px-4 text-[28px] font-semibold">
+      <div className="mt-3 flex h-[58px] items-center rounded-lg border-2 border-hazard px-4 text-[28px] font-semibold">
         <span className="truncate">{value}</span>
-        <span className="ml-0.5 inline-block h-[30px] w-[3px] animate-pulse bg-brass" />
+        <span className="ml-0.5 inline-block h-[30px] w-[3px] animate-pulse bg-hazard" />
         {!value && <span className="ml-2 text-[20px] font-normal text-dim">New job name</span>}
       </div>
       <p className="h-[22px] pt-1 text-[14px] text-warn">{error}</p>
@@ -71,7 +71,7 @@ export default function Keyboard({
           {key('&', () => onChange(v => (v.length < MAX_NAME ? v + '&' : v)), 'w-[66px]')}
           {key('Space', () => onChange(v => (v && !v.endsWith(' ') && v.length < MAX_NAME ? v + ' ' : v)), 'w-[200px] text-[18px]')}
           {key('⌫', () => onChange(v => v.slice(0, -1)), 'w-[90px]')}
-          {key('Save', onSave, 'w-[130px] bg-brass text-[20px] text-[#1a1712]')}
+          {key('Save', onSave, 'w-[130px] bg-hazard text-[20px] text-[#1a1712]')}
         </div>
       </div>
     </div>

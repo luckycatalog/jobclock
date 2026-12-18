@@ -1,4 +1,4 @@
-# Job Clock
+# Jobo (Job Clock)
 
 A job and billing timer for the Spotify Car Thing running [bridgething](https://bridgething.com), by Layson Studio.
 
