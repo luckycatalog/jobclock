@@ -11,7 +11,7 @@ interface Header {
 
 interface FetchRequest {
   url: string;
-  method: 'get' | 'post';
+  method: 'GET' | 'POST';
   headers: Header[];
   body: Uint8Array | null;
   timeoutMs?: number;
@@ -29,7 +29,7 @@ interface DeviceApi {
     onChanged(h: (c: { key: string; value?: string | null }) => void): () => void;
   };
   net: {
-    fetch(a: { request: FetchRequest }): Promise<Result<{ response: { status: number; headers: Header[]; body: Uint8Array } }>>;
+    fetch(a: { request: FetchRequest }): Promise<Result<{ response: { status: number; headers: Header[]; body: Uint8Array | number[] } }>>;
   };
   time: {
     get(): Promise<Result<{ time: TimeInfo }>>;
@@ -93,7 +93,8 @@ export async function httpJson(url: string, method: 'get' | 'post', payload?: un
   const res = await device().net.fetch({
     request: {
       url,
-      method,
+      // the daemon expects upper-case http methods
+      method: method === 'post' ? 'POST' : 'GET',
       // text/plain keeps apps script from rejecting the body
       headers: payload === undefined ? [] : [{ name: 'Content-Type', value: 'text/plain;charset=utf-8' }],
       body,
@@ -101,9 +102,13 @@ export async function httpJson(url: string, method: 'get' | 'post', payload?: un
       redirect: 'follow',
     },
   });
-  if (!res.ok) throw new Error(`network: ${String((res.error as { error?: string })?.error ?? res.kind)}`);
+  if (!res.ok) {
+    const e = res.error as { error?: string; type?: string; data?: { reason?: string } } | undefined;
+    if (res.kind === 'domain') throw new Error(e?.error === 'noGateway' ? 'no phone connected' : `network ${e?.error ?? 'error'}`);
+    throw new Error(`network ${e?.type ?? 'protocol'}${e?.data?.reason ? `: ${e.data.reason}` : ''}`);
+  }
   const { status, body: bytes } = res.response.response;
-  const text = new TextDecoder().decode(bytes);
+  const text = new TextDecoder().decode(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
   if (status < 200 || status >= 300) throw new Error(`sheet answered ${status}`);
   try {
     return JSON.parse(text);

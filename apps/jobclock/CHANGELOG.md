@@ -1,5 +1,9 @@
 # Job Clock
 
+## 0.2.2
+
+Fix syncing to the Google Sheet (the phone link rejected the request format). Clearer sync error messages.
+
 ## 0.2.1
 
 Fast typing on the on-screen keyboard no longer drops letters.
