@@ -224,7 +224,12 @@ function doPost(e) {
     lock = null;
     // office actions from Jobo run after the data above is in
     if (body.run === 'report') { weeklyPdfNow(); result.ran = 'report'; }
-    if (body.run === 'invoices') { result.ran = 'invoices'; result.invoices = mondayInvoices() || 0; }
+    if (body.run === 'invoices') {
+      result.ran = 'invoices';
+      var inv = mondayInvoices(body.job ? String(body.job) : undefined);
+      result.invoices = inv.made;
+      result.already = inv.already;
+    }
     if (body.run === 'job' && body.job) { jobSummaryNow(body.job); result.ran = 'job'; }
     return reply_(result);
   } finally {
@@ -1043,16 +1048,21 @@ function weekRange_(now) {
 
 // ---------- monday invoice drafts ----------
 
-function mondayInvoices() {
+// makes invoice drafts for done jobs that don't have one. given a job name, only that job;
+// if it was already invoiced, the existing invoice links are emailed again instead.
+function mondayInvoices(onlyJob) {
+  if (typeof onlyJob !== 'string') onlyJob = '';
+  var only = onlyJob.trim().toLowerCase();
   updateJobStats_();
   var ss = ss_();
   var jobs = ss.getSheetByName(TAB.jobs);
-  if (jobs.getLastRow() < 2) return 0;
+  if (jobs.getLastRow() < 2) return { made: 0, already: '' };
   var data = jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues();
   var settings = settingsMap_();
   var receipts = receiptRows_();
   var tz = Session.getScriptTimeZone();
   var made = [];
+  var resent = [];
   var folder = null;
 
   var nextNumber = function () {
@@ -1072,7 +1082,17 @@ function mondayInvoices() {
   data.forEach(function (r, i) {
     var name = String(r[J.job - 1]).trim();
     if (!name || String(r[J.status - 1]).toLowerCase() !== 'done') return;
+    if (only && name.toLowerCase() !== only) return;
     var reopened = asDate_(r[J.reopened - 1]);
+    var needsExtra = reopened && String(r[J.billExtra - 1]) === 'Yes' && !r[J.extraInvoice - 1];
+    if (only && r[J.invoice - 1] && !needsExtra) {
+      [J.invoice, J.extraInvoice].forEach(function (col) {
+        var f = jobs.getRange(i + 2, col).getFormula();
+        var m = /HYPERLINK\("([^"]+)","([^"]+)"\)/.exec(f);
+        if (m) resent.push({ name: name, number: m[2], doc: m[1] });
+      });
+      return;
+    }
 
     // the job itself, once
     if (!r[J.invoice - 1]) {
@@ -1094,12 +1114,17 @@ function mondayInvoices() {
     }
   });
 
-  if (!made.length) return 0;
+  if (resent.length) {
+    MailApp.sendEmail({ to: reportEmail_(), subject: resent[0].name + ' was already invoiced', htmlBody: '<p>No new invoice made. Existing:</p><ul>' + resent.map(function (m) {
+      return '<li><b>' + escape_(m.number) + '</b> · ' + escape_(m.name) + ' · <a href="' + m.doc + '">open doc</a> (File &gt; Download &gt; PDF)</li>';
+    }).join('') + '</ul>' });
+  }
+  if (!made.length) return { made: 0, already: resent.length ? resent[0].number : '' };
   var html = '<h2>Invoice drafts ready to review</h2><ul>' + made.map(function (m) {
     return '<li><b>' + escape_(m.number) + '</b> · ' + escape_(m.name) + ' · <a href="' + m.doc + '">edit doc</a> · <a href="' + m.pdf + '">PDF</a></li>';
   }).join('') + '</ul><p>Nothing has been sent to clients. If you edit a doc, download a fresh PDF with File &gt; Download &gt; PDF.</p>';
   MailApp.sendEmail({ to: reportEmail_(), subject: made.length + ' invoice draft' + (made.length > 1 ? 's' : '') + ' ready', htmlBody: html });
-  return made.length;
+  return { made: made.length, already: '' };
 }
 
 function invoiceFolder_(settings) {

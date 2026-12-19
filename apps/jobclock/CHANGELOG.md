@@ -1,5 +1,10 @@
 # Jobo
 
+## 0.6.3
+
+- Picking a job in the Archive asks what to do: Make invoice, Job summary or Reopen job.
+- Office: Week summary, Invoice a job, Job summary. Invoicing one job makes just that invoice; if it already has one, the existing invoice is emailed again.
+
 ## 0.6.2
 
 - Office options fit on screen: Week summary / Make invoices.

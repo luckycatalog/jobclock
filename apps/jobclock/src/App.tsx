@@ -25,7 +25,7 @@ import Mascot, { type Mood } from './Mascot';
 
 type Screen = 'jobs' | 'tasks' | 'timer' | 'keyboard' | 'confirm' | 'price' | 'archive' | 'office';
 type RowKind = Kind | 'new' | 'sync' | 'studio' | 'archive' | 'office';
-type Confirm = { action: 'delete' | 'done' | 'reopen'; job: string };
+type Confirm = { action: 'delete' | 'done' | 'reopen' | 'archived'; job: string };
 
 interface Job {
   name: string;
@@ -68,7 +68,13 @@ interface PriceEdit {
   purpose: 'new' | 'set' | 'reopen';
 }
 
-type OfficeRun = 'report' | 'invoices';
+type OfficeRun = 'report' | 'invoices' | 'job';
+interface OfficeRequest {
+  run: OfficeRun;
+  job?: string;
+}
+// what picking a job in the list screen does
+type PickPurpose = 'archive' | 'invoice' | 'summary';
 
 interface Active {
   job: string;
@@ -86,6 +92,7 @@ interface SheetReply {
   archive?: ArchivedJob[];
   ran?: OfficeRun;
   invoices?: number;
+  already?: string;
 }
 
 interface MenuItem {
@@ -108,14 +115,16 @@ const SET_PRICE = 'Set price';
 const ARCHIVE = 'Archive';
 const OFFICE = 'Office';
 const STEPS = [1, 10, 50, 500];
-const OFFICE_ITEMS: { label: string; run: OfficeRun }[] = [
-  { label: 'Week summary', run: 'report' },
-  { label: 'Make invoices', run: 'invoices' },
+const OFFICE_ITEMS: { label: string; action: 'report' | PickPurpose }[] = [
+  { label: 'Week summary', action: 'report' },
+  { label: 'Invoice a job', action: 'invoice' },
+  { label: 'Job summary', action: 'summary' },
 ];
 const CONFIRM_OPTIONS: Record<Confirm['action'], string[]> = {
   delete: ['Keep it', 'Delete forever'],
   done: ['Not yet', 'Mark done'],
   reopen: ['Cancel', 'Reopen, free', 'Reopen + bill'],
+  archived: ['Back', 'Make invoice', 'Job summary', 'Reopen job'],
 };
 
 const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
@@ -141,6 +150,7 @@ export default function App() {
   const [priceEdit, setPriceEdit] = useState<PriceEdit | null>(null);
   const [archiveIndex, setArchiveIndex] = useState(0);
   const [officeIndex, setOfficeIndex] = useState(0);
+  const [pickPurpose, setPickPurpose] = useState<PickPurpose>('archive');
   const [jobIndex, setJobIndex] = useState(2);
   const [taskIndex, setTaskIndex] = useState(0);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
@@ -165,6 +175,9 @@ export default function App() {
     ...fromArchive.filter(a => !jobs.some(j => norm(j.name) === norm(a.name))).map(a => ({ name: a.name, totalSeconds: a.totalSeconds, reopened: true })),
   ].filter(j => !hidden.has(norm(j.name)));
   const archived = archive.filter(a => !reopenJobs.some(r => norm(r.job) === norm(a.name)) && !allJobs.some(j => norm(j.name) === norm(a.name)));
+  // the list screen shows done jobs, or for a summary every job
+  const pickList: { name: string; totalSeconds: number; price?: number }[] =
+    pickPurpose === 'summary' ? [...allJobs, ...archived] : archived;
   // a price set here wins until the sheet has it
   const priceOf = (name: string): number | undefined =>
     prices.find(p => norm(p.job) === norm(name))?.price ?? (jobs.find(j => norm(j.name) === norm(name))?.price || undefined);
@@ -184,10 +197,10 @@ export default function App() {
   // a job's task list ends with the job's own actions; shop has none
   const taskMenu: string[] = rowKind === 'job' ? [...tasks, SET_PRICE, MARK_DONE, DELETE_JOB] : [...tasks];
 
-  const ref = useRef({ screen, rows, row, safeIndex, taskMenu, taskIndex, session, pending, queue, newJobs, deleteJobs, doneJobs, allJobs, draft, confirm, confirmIndex, prices, reopenJobs, studioIn, studioQueue, priceEdit, archived, archiveIndex, officeIndex, jobs });
-  ref.current = { screen, rows, row, safeIndex, taskMenu, taskIndex, session, pending, queue, newJobs, deleteJobs, doneJobs, allJobs, draft, confirm, confirmIndex, prices, reopenJobs, studioIn, studioQueue, priceEdit, archived, archiveIndex, officeIndex, jobs };
+  const ref = useRef({ screen, rows, row, safeIndex, taskMenu, taskIndex, session, pending, queue, newJobs, deleteJobs, doneJobs, allJobs, draft, confirm, confirmIndex, prices, reopenJobs, studioIn, studioQueue, priceEdit, archived, archiveIndex, officeIndex, jobs, pickPurpose, pickList: [] as { name: string; totalSeconds: number; price?: number }[] });
+  ref.current = { screen, rows, row, safeIndex, taskMenu, taskIndex, session, pending, queue, newJobs, deleteJobs, doneJobs, allJobs, draft, confirm, confirmIndex, prices, reopenJobs, studioIn, studioQueue, priceEdit, archived, archiveIndex, officeIndex, jobs, pickPurpose, pickList };
   const syncing = useRef(false);
-  const officeRun = useRef<OfficeRun | null>(null);
+  const officeRun = useRef<OfficeRequest | null>(null);
   const wheelAt = useRef({ at: 0, streak: 0 });
   const loaded = useRef(false);
 
@@ -254,7 +267,8 @@ export default function App() {
           prices: pr,
           reopenJobs: ro,
           studio: st,
-          run: run ?? undefined,
+          run: run?.run,
+          job: run?.job,
         },
         run ? 90_000 : 20_000,
       )) as SheetReply;
@@ -276,10 +290,19 @@ export default function App() {
         setArchive(reply.archive);
         void storePut('archive', reply.archive);
       }
-      if (run && reply.ran === run) {
+      if (run && reply.ran === run.run) {
         officeRun.current = null;
-        if (run === 'report') setCheer({ text: 'CHECK YOUR EMAIL!', until: mono() + 5000 });
-        else setCheer({ text: reply.invoices ? `${reply.invoices} INVOICE${reply.invoices > 1 ? 'S' : ''} MADE!` : 'NOTHING TO INVOICE', until: mono() + 5000 });
+        const text =
+          run.run === 'report'
+            ? 'CHECK YOUR EMAIL!'
+            : run.run === 'job'
+              ? 'SUMMARY SENT!'
+              : reply.invoices
+                ? 'INVOICE EMAILED!'
+                : reply.already
+                  ? `RESENT ${reply.already}`
+                  : 'NOTHING TO INVOICE';
+        setCheer({ text, until: mono() + 5000 });
       }
       if (reply.jobs) {
         const serverJobs = reply.jobs;
@@ -418,11 +441,11 @@ export default function App() {
   }, [enqueue]);
 
   const move = useCallback((dir: number) => {
-    const { screen: sc, rows: rs, taskMenu: tm, confirm: cf, archived: ar, priceEdit: pe } = ref.current;
+    const { screen: sc, rows: rs, taskMenu: tm, confirm: cf, priceEdit: pe } = ref.current;
     if (sc === 'jobs') setJobIndex(i => Math.min(rs.length - 1, Math.max(0, i + dir)));
     else if (sc === 'tasks') setTaskIndex(t => Math.min(tm.length - 1, Math.max(0, t + dir)));
     else if (sc === 'confirm') setConfirmIndex(c => Math.min((cf ? CONFIRM_OPTIONS[cf.action].length : 2) - 1, Math.max(0, c + dir)));
-    else if (sc === 'archive') setArchiveIndex(a => Math.min(Math.max(0, ar.length - 1), Math.max(0, a + dir)));
+    else if (sc === 'archive') setArchiveIndex(a => Math.min(Math.max(0, ref.current.pickList.length - 1), Math.max(0, a + dir)));
     else if (sc === 'office') setOfficeIndex(o => Math.min(OFFICE_ITEMS.length - 1, Math.max(0, o + dir)));
     else if (sc === 'price' && pe) {
       // spinning fast moves in bigger jumps
@@ -489,6 +512,7 @@ export default function App() {
           void sync();
         }
       } else if (r.kind === 'archive') {
+        setPickPurpose('archive');
         setArchiveIndex(0);
         setScreen('archive');
       } else if (r.kind === 'office') {
@@ -534,10 +558,31 @@ export default function App() {
     [finalize, openPrice, say, prices, jobs],
   );
 
+  const request = useCallback(
+    (req: OfficeRequest) => {
+      officeRun.current = req;
+      say(req.run === 'report' ? 'MAKING YOUR PDF...' : req.run === 'job' ? 'MAKING SUMMARY...' : 'MAKING INVOICE...', 8000);
+      setConfirm(null);
+      setScreen('jobs');
+      void sync();
+    },
+    [say, sync],
+  );
+
   const runConfirm = useCallback(
     (choice: number) => {
       const c = ref.current.confirm;
       if (!c) return;
+      if (c.action === 'archived') {
+        if (choice === 0) setScreen('archive');
+        else if (choice === 1) request({ run: 'invoices', job: c.job });
+        else if (choice === 2) request({ run: 'job', job: c.job });
+        else {
+          setConfirm({ action: 'reopen', job: c.job });
+          setConfirmIndex(0);
+        }
+        return;
+      }
       if (c.action === 'reopen') {
         if (choice === 0) {
           setScreen('archive');
@@ -587,7 +632,7 @@ export default function App() {
       setScreen('jobs');
       void sync();
     },
-    [finalize, openPrice, persistList, saveQueue, saveReopens, say, sync],
+    [finalize, openPrice, persistList, request, saveQueue, saveReopens, say, sync],
   );
 
   // knob press on the price dial
@@ -615,21 +660,33 @@ export default function App() {
     (i: number) => {
       const item = OFFICE_ITEMS[i];
       if (!item) return;
-      officeRun.current = item.run;
-      say(item.run === 'report' ? 'MAKING YOUR PDF...' : 'MAKING INVOICES...', 8000);
-      setScreen('jobs');
-      void sync();
+      if (item.action === 'report') {
+        request({ run: 'report' });
+        return;
+      }
+      setPickPurpose(item.action);
+      setArchiveIndex(0);
+      setScreen('archive');
     },
-    [say, sync],
+    [request],
   );
 
-  const pickArchived = useCallback((i: number) => {
-    const a = ref.current.archived[i];
-    if (!a) return;
-    setConfirm({ action: 'reopen', job: a.name });
-    setConfirmIndex(0);
-    setScreen('confirm');
-  }, []);
+  const pickArchived = useCallback(
+    (i: number) => {
+      const { pickList: list, pickPurpose: purpose } = ref.current;
+      const a = list[i];
+      if (!a) return;
+      if (purpose === 'invoice') request({ run: 'invoices', job: a.name });
+      else if (purpose === 'summary') request({ run: 'job', job: a.name });
+      else {
+        // from the archive: choose what to do with it
+        setConfirm({ action: 'archived', job: a.name });
+        setConfirmIndex(0);
+        setScreen('confirm');
+      }
+    },
+    [request],
+  );
 
   const select = useCallback(() => {
     const { screen: sc, session: s, taskIndex: ti, confirmIndex: ci, safeIndex: si, archiveIndex: ai, officeIndex: oi } = ref.current;
@@ -660,8 +717,11 @@ export default function App() {
     } else if (sc === 'tasks') {
       setScreen('jobs');
     } else if (sc === 'confirm') {
-      setScreen(ref.current.confirm?.action === 'reopen' ? 'archive' : 'tasks');
-    } else if (sc === 'archive' || sc === 'office') {
+      const act = ref.current.confirm?.action;
+      setScreen(act === 'reopen' || act === 'archived' ? 'archive' : 'tasks');
+    } else if (sc === 'archive') {
+      setScreen(ref.current.pickPurpose === 'archive' ? 'jobs' : 'office');
+    } else if (sc === 'office') {
       setScreen('jobs');
     } else if (sc === 'price') {
       const pe = ref.current.priceEdit;
@@ -761,11 +821,12 @@ export default function App() {
   } else if (screen === 'tasks') line = rowKind === 'shop' ? 'SHOP STUFF?' : "WHAT'S THE TASK?";
   else if (screen === 'confirm') {
     mood = confirm?.action === 'delete' ? 'worried' : 'happy';
-    line = confirm?.action === 'delete' ? 'YOU SURE?!' : confirm?.action === 'reopen' ? 'BILL IT?' : 'ALL DONE?';
+    line =
+      confirm?.action === 'delete' ? 'YOU SURE?!' : confirm?.action === 'reopen' ? 'BILL IT?' : confirm?.action === 'archived' ? 'WHAT NOW?' : 'ALL DONE?';
   } else if (screen === 'price') {
     mood = 'happy';
     line = priceEdit?.purpose === 'reopen' ? 'EXTRA WORK $?' : 'HOW MUCH?';
-  } else if (screen === 'archive') line = 'OLD JOBS!';
+  } else if (screen === 'archive') line = pickPurpose === 'invoice' ? 'WHICH JOB?' : pickPurpose === 'summary' ? 'WHICH JOB?' : 'OLD JOBS!';
   else if (screen === 'office') line = 'PAPERWORK...';
   const graceLeft = pending ? Math.max(0, Math.ceil((GRACE_MS - (now - pending.leftAt)) / 1000)) : 0;
   const graceShown = !!pending && (screen === 'tasks' || screen === 'jobs');
@@ -909,13 +970,25 @@ export default function App() {
 
               {screen === 'confirm' && confirm && (
                 <>
-                  <Title text={confirm.action === 'delete' ? 'Delete job?' : confirm.action === 'reopen' ? 'Reopen job?' : 'Mark done?'} />
+                  <Title
+                    text={
+                      confirm.action === 'delete'
+                        ? 'Delete job?'
+                        : confirm.action === 'reopen'
+                          ? 'Reopen job?'
+                          : confirm.action === 'archived'
+                            ? 'Archived job'
+                            : 'Mark done?'
+                    }
+                  />
                   <p className="text-[18px] font-bold uppercase text-fg">{confirm.job}</p>
                   <p className="mb-3 mt-1 text-[15px] leading-snug text-muted">
                     {confirm.action === 'delete'
                       ? `ALL ${formatHours(totalFor(confirm.job)).toUpperCase()} LOGGED WILL BE ERASED. CAN'T BE UNDONE.`
                       : confirm.action === 'reopen'
                         ? 'ORIGINAL HOURS STAY SEPARATE. FREE TOUCH-UP, OR BILL THE EXTRA WORK?'
+                        : confirm.action === 'archived'
+                          ? `${priceOf(confirm.job) ? `${money(priceOf(confirm.job)!)} · ` : ''}${formatHours(archive.find(a => a.name === confirm.job)?.totalSeconds ?? 0).toUpperCase()} LOGGED. INVOICE AND SUMMARY ARE EMAILED TO YOU.`
                         : 'MOVES TO THE ARCHIVE. HOURS STAY. YOU CAN REOPEN IT ANYTIME.'}
                   </p>
                   <Menu
@@ -965,21 +1038,26 @@ export default function App() {
 
               {screen === 'archive' && (
                 <>
-                  <Title text="Archive" sub={archived.length ? `${archived.length} DONE` : 'EMPTY'} />
-                  {archived.length ? (
+                  <Title
+                    text={pickPurpose === 'invoice' ? 'Invoice a job' : pickPurpose === 'summary' ? 'Job summary' : 'Archive'}
+                    sub={pickList.length ? `${pickList.length} JOB${pickList.length > 1 ? 'S' : ''}` : 'EMPTY'}
+                  />
+                  {pickList.length ? (
                     <Menu
-                      items={archived.map(a => ({
+                      items={pickList.map(a => ({
                         label: a.name,
-                        detail: `${a.price ? `${money(a.price)} · ` : ''}${formatHours(a.totalSeconds)}`,
+                        detail: `${(priceOf(a.name) ?? a.price) ? `${money((priceOf(a.name) ?? a.price)!)} · ` : ''}${formatHours(totalFor(a.name) || a.totalSeconds)}`,
                       }))}
-                      index={archiveIndex}
+                      index={Math.min(archiveIndex, pickList.length - 1)}
                       onPick={i => {
                         setArchiveIndex(i);
                         pickArchived(i);
                       }}
                     />
                   ) : (
-                    <p className="text-[18px] text-muted">JOBS YOU MARK DONE SHOW UP HERE.</p>
+                    <p className="text-[18px] text-muted">
+                      {pickPurpose === 'summary' ? 'NO JOBS YET.' : 'JOBS YOU MARK DONE SHOW UP HERE.'}
+                    </p>
                   )}
                 </>
               )}
