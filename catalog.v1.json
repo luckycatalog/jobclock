@@ -1,7 +1,7 @@
 {
   "$schema": "https://apps.bridgething.com/schemas/catalog/v1.json",
   "schema": "catalog.v1",
-  "updated_at": "2026-12-19T18:27:11.374Z",
+  "updated_at": "2026-12-19T18:30:53.875Z",
   "repo": {
     "name": "Layson Studio",
     "description": "Shop tools by Layson Studio.",
@@ -22,6 +22,20 @@
       "homepage": "https://github.com/luckycatalog/jobclock",
       "source": "https://github.com/luckycatalog/jobclock",
       "versions": [
+        {
+          "version": "0.6.4",
+          "released_at": "2026-12-19T18:30:53.686Z",
+          "download": {
+            "url": "https://luckycatalog.github.io/jobclock/r/01a28a63-ea9b-7aa1-8901-ad219c4153c6/0.6.4.zip",
+            "size": 110342,
+            "sha256": "f130f466327cb0dff0c35e8ef8e55f59fedfea628b4bd46a68c61ba2f3685496"
+          },
+          "permissions": [
+            "net.fetch"
+          ],
+          "min_libbridgething_version": "0.17.1",
+          "changelog": "- Archive (on the job list) goes straight to Reopen again.\n- Office > Invoice a job and Office > Job summary are pick modes: choosing a job there invoices it or emails its summary, never reopens it."
+        },
         {
           "version": "0.6.3",
           "released_at": "2026-12-19T18:27:11.350Z",
