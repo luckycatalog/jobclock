@@ -1,7 +1,7 @@
 {
   "$schema": "https://apps.bridgething.com/schemas/catalog/v1.json",
   "schema": "catalog.v1",
-  "updated_at": "2026-12-18T23:23:51.520Z",
+  "updated_at": "2026-12-19T18:12:08.244Z",
   "repo": {
     "name": "Layson Studio",
     "description": "Shop tools by Layson Studio.",
@@ -22,6 +22,20 @@
       "homepage": "https://github.com/luckycatalog/jobclock",
       "source": "https://github.com/luckycatalog/jobclock",
       "versions": [
+        {
+          "version": "0.6.1",
+          "released_at": "2026-12-19T18:12:08.188Z",
+          "download": {
+            "url": "https://luckycatalog.github.io/jobclock/r/01a28a63-ea9b-7aa1-8901-ad219c4153c6/0.6.1.zip",
+            "size": 109924,
+            "sha256": "fa732baa1bc53485a3b71de09d11323b64838d50ae7941debc7e3febb9a55321"
+          },
+          "permissions": [
+            "net.fetch"
+          ],
+          "min_libbridgething_version": "0.17.1",
+          "changelog": "- Reopen choices fit on screen: Reopen, free / Reopen + bill.\n- Mark done no longer mentions a Monday invoice.\n- The 10-second resume countdown shows in the mascot's banner instead of a box that got cut off."
+        },
         {
           "version": "0.6.0",
           "released_at": "2026-12-18T23:23:51.502Z",
