@@ -225,6 +225,7 @@ function doPost(e) {
     // office actions from Jobo run after the data above is in
     if (body.run === 'report') { weeklyPdfNow(); result.ran = 'report'; }
     if (body.run === 'invoices') { result.ran = 'invoices'; result.invoices = mondayInvoices() || 0; }
+    if (body.run === 'job' && body.job) { jobSummaryNow(body.job); result.ran = 'job'; }
     return reply_(result);
   } finally {
     if (lock) lock.releaseLock();
@@ -677,6 +678,91 @@ function onOpen() {
     .addItem('Weekly PDF now', 'weeklyPdfNow')
     .addItem('Make invoices now', 'mondayInvoices')
     .addToUi();
+}
+
+// one job, all time: emailed as a PDF. run it from Jobo's Office menu or the editor.
+function jobSummaryNow(name) {
+  var pdf = jobSummaryPdf_(String(name || '').trim());
+  MailApp.sendEmail({ to: reportEmail_(), subject: pdf.getName().replace(/\.pdf$/, ''), htmlBody: '<p>Job summary attached.</p>', attachments: [pdf] });
+  return pdf.getName();
+}
+
+function jobSummaryPdf_(name) {
+  updateJobStats_();
+  var ss = ss_();
+  var tz = Session.getScriptTimeZone();
+  var biz = String(getSetting_('Business name') || 'Lucky Catalog 8');
+  var e = escape_;
+  var money = function (n) { return '$' + (Math.round(n * 100) / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','); };
+  var hrs = function (sec) { return (Math.round((sec / 3600) * 100) / 100).toFixed(2); };
+  var fmt = function (d) { var x = asDate_(d); return x ? Utilities.formatDate(x, tz, 'EEE MMM d, yyyy') : '–'; };
+
+  var row = null;
+  var jobs = ss.getSheetByName(TAB.jobs);
+  if (jobs.getLastRow() > 1) {
+    jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues().forEach(function (r) {
+      if (String(r[J.job - 1]).trim().toLowerCase() === name.toLowerCase()) row = r;
+    });
+  }
+  if (!row) throw new Error('No job called ' + name);
+  name = String(row[J.job - 1]).trim();
+
+  var tasks = {}, days = {}, total = 0, first = null, last = null;
+  var log = ss.getSheetByName(TAB.log);
+  if (log.getLastRow() > 1) {
+    log.getRange(2, 1, log.getLastRow() - 1, 6).getValues().forEach(function (r) {
+      if (String(r[1]).trim() !== name || String(r[5]) === 'Shop') return;
+      var secs = Number(r[4]) || 0, d = asDate_(r[0]);
+      tasks[r[2]] = (tasks[r[2]] || 0) + secs;
+      total += secs;
+      if (d) {
+        var k = Utilities.formatDate(d, tz, 'yyyy-MM-dd');
+        days[k] = (days[k] || 0) + secs;
+        if (!first || d < first) first = d;
+        if (!last || d > last) last = d;
+      }
+    });
+  }
+  var receipts = receiptRows_().filter(function (r) { return r.job === name; });
+  var mats = receipts.reduce(function (a, r) { return a + r.amount; }, 0);
+  var billedMats = receipts.filter(function (r) { return r.bill; }).reduce(function (a, r) { return a + r.amount; }, 0);
+  var price = Number(row[J.price - 1]) || 0;
+  var extra = String(row[J.billExtra - 1]) === 'Yes' ? Number(row[J.extraPrice - 1]) || 0 : 0;
+  var earned = price + extra;
+  var hours = total / 3600;
+  var before = Number(row[J.hoursBefore - 1]) || 0;
+
+  var line = function (k, v) { return '<tr><td class="k">' + k + '</td><td>' + v + '</td></tr>'; };
+  var html = '<html><head><style>body{font-family:Helvetica,Arial,sans-serif;color:#16181b;font-size:10.5pt;margin:0}' +
+    '.top{padding:16px 22px 10px;border-top:14px solid #16181b;border-bottom:8px solid #2fb35a}.kicker{color:#8a6400;font-size:9pt;font-weight:bold;letter-spacing:3px}' +
+    '.name{font-size:24pt;font-weight:bold;margin-top:4px}.wrap{padding:6px 22px 20px}h2{font-size:12pt;letter-spacing:2px;text-transform:uppercase;border-bottom:2px solid #16181b;padding-bottom:3px;margin:18px 0 8px}' +
+    'table{border-collapse:collapse;width:100%}td,th{padding:5px 6px;border-bottom:1px solid #e2e0da;text-align:left}th{font-size:8.5pt;text-transform:uppercase;color:#555}.k{width:38%;color:#555}.num{text-align:right}.muted{color:#777}' +
+    '</style></head><body><div class="top"><div class="kicker">' + e(biz.toUpperCase()) + ' · JOB SUMMARY</div><div class="name">' + e(name) + '</div></div><div class="wrap">';
+  html += '<h2>Overview</h2><table>' +
+    line('Status', e(String(row[J.status - 1] || '')) + (row[J.reopened - 1] ? ' (reopened ' + fmt(row[J.reopened - 1]) + ')' : '')) +
+    line('Client', e(String(row[J.client - 1] || '–'))) +
+    line('Quoted price', price ? money(price) : '<span class="muted">not set</span>') +
+    (row[J.reopened - 1] ? line('Extra work', String(row[J.billExtra - 1]) === 'Yes' ? 'Billed, ' + money(extra) + (row[J.extraInvoice - 1] ? ' (invoiced)' : ' (invoice when done)') : 'Not billed') : '') +
+    line('Invoice', row[J.invoice - 1] ? e(String(row[J.invoice - 1]).replace(/^=HYPERLINK\("[^"]*","([^"]*)"\)$/, '$1')) : '<span class="muted">none yet</span>') +
+    line('Completed', fmt(row[J.completed - 1])) +
+    line('Hours logged', hrs(total) + 'h' + (row[J.reopened - 1] ? ' <span class="muted">(' + before + 'h original, ' + (Math.round((hours - before) * 100) / 100) + 'h after reopening)</span>' : '')) +
+    line('Worked', first ? fmt(first) + (last && +last !== +first ? ' to ' + fmt(last) : '') + ' · ' + Object.keys(days).length + ' day(s)' : '<span class="muted">no time logged yet</span>') +
+    line('Materials', money(mats) + (billedMats ? ' <span class="muted">(' + money(billedMats) + ' billed on invoice)</span>' : '')) +
+    line('Effective $/hr', hours > 0 && earned > 0 ? money((earned - (mats - billedMats)) / hours) : '<span class="muted">needs a price and logged hours</span>') +
+    '</table>';
+  var tnames = Object.keys(tasks).sort(function (a, b) { return tasks[b] - tasks[a]; });
+  html += '<h2>Time by task</h2>' + (tnames.length ? '<table><tr><th>Task</th><th class="num">Hours</th><th class="num">Share</th></tr>' + tnames.map(function (t) {
+    return '<tr><td>' + e(t) + '</td><td class="num">' + hrs(tasks[t]) + 'h</td><td class="num muted">' + Math.round((tasks[t] / total) * 100) + '%</td></tr>';
+  }).join('') + '</table>' : '<p class="muted">No time logged yet.</p>');
+  html += '<h2>Receipts</h2>' + (receipts.length ? '<table><tr><th>Date</th><th>Vendor</th><th>On invoice?</th><th class="num">Amount</th></tr>' + receipts.map(function (r) {
+    return '<tr><td>' + fmt(r.date) + '</td><td>' + e(r.vendor || r.notes) + '</td><td>' + (r.bill ? 'Yes' : 'No') + '</td><td class="num">' + money(r.amount) + '</td></tr>';
+  }).join('') + '</table>' : '<p class="muted">No receipts.</p>');
+  html += '<p class="muted" style="font-size:8.5pt;margin-top:18px">Private records. Made by Jobo on ' + e(Utilities.formatDate(new Date(), tz, 'EEE MMM d, yyyy h:mm a')) + '.</p></div></body></html>';
+
+  var fname = biz + ' job summary ' + name + ' ' + Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+  var pdf = Utilities.newBlob(html, 'text/html', fname + '.html').getAs('application/pdf').setName(fname + '.pdf');
+  child_(child_(DriveApp.getRootFolder(), biz), 'Job summaries').createFile(pdf);
+  return pdf;
 }
 
 function weekData_(week) {
