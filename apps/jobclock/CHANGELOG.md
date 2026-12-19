@@ -1,5 +1,9 @@
 # Jobo
 
+## 0.6.2
+
+- Office options fit on screen: Week summary / Make invoices.
+
 ## 0.6.1
 
 - Reopen choices fit on screen: Reopen, free / Reopen + bill.

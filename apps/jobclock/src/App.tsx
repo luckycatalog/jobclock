@@ -109,8 +109,8 @@ const ARCHIVE = 'Archive';
 const OFFICE = 'Office';
 const STEPS = [1, 10, 50, 500];
 const OFFICE_ITEMS: { label: string; run: OfficeRun }[] = [
-  { label: 'Email me this week', run: 'report' },
-  { label: 'Make invoices now', run: 'invoices' },
+  { label: 'Week summary', run: 'report' },
+  { label: 'Make invoices', run: 'invoices' },
 ];
 const CONFIRM_OPTIONS: Record<Confirm['action'], string[]> = {
   delete: ['Keep it', 'Delete forever'],
@@ -986,7 +986,7 @@ export default function App() {
 
               {screen === 'office' && (
                 <>
-                  <Title text="Office" sub="SENT TO YOUR EMAIL" />
+                  <Title text="Office" sub="EMAILED TO YOU" />
                   <Menu
                     items={OFFICE_ITEMS.map(o => ({ label: o.label, tone: 'accent' }))}
                     index={officeIndex}

@@ -5,7 +5,7 @@
  *   - receives time logged on the Car Thing (and jobs you add there) into the Log and Jobs tabs
  *   - keeps a receipt form for material receipts, with a yes/no for adding them to the invoice
  *   - Sunday 7pm: weekly report (Monday to Sunday) emailed to you and written to the Weekly tab
- *   - Monday 7am: draft invoices (Google Doc + PDF) for every job marked Done and not invoiced yet
+ *   - invoices on request (Jobo Office): drafts (Google Doc + PDF) for every job marked Done and not invoiced yet
  *
  * Setup (once):
  *   1. In the sheet: Extensions > Apps Script. Paste this file over the sample code and save.
@@ -141,7 +141,7 @@ function installTriggers_() {
   var ss = ss_();
   ScriptApp.newTrigger('hourly').timeBased().everyHours(1).create();
   ScriptApp.newTrigger('sundayReport').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(19).create();
-  ScriptApp.newTrigger('mondayInvoices').timeBased().onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(7).create();
+  // invoices are made on request only (Jobo Office, or run mondayInvoices), never on a schedule
   ScriptApp.newTrigger('onReceipt').forSpreadsheet(ss).onFormSubmit().create();
   // a script that isn't attached to the sheet doesn't get onEdit for free
   if (!SpreadsheetApp.getActiveSpreadsheet()) ScriptApp.newTrigger('onEdit').forSpreadsheet(ss).onEdit().create();
