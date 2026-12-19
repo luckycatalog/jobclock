@@ -1,5 +1,10 @@
 # Jobo
 
+## 0.6.4
+
+- Archive (on the job list) goes straight to Reopen again.
+- Office > Invoice a job and Office > Job summary are pick modes: choosing a job there invoices it or emails its summary, never reopens it.
+
 ## 0.6.3
 
 - Picking a job in the Archive asks what to do: Make invoice, Job summary or Reopen job.

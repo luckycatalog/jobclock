@@ -679,8 +679,8 @@ export default function App() {
       if (purpose === 'invoice') request({ run: 'invoices', job: a.name });
       else if (purpose === 'summary') request({ run: 'job', job: a.name });
       else {
-        // from the archive: choose what to do with it
-        setConfirm({ action: 'archived', job: a.name });
+        // the Archive row on the job list is for reopening
+        setConfirm({ action: 'reopen', job: a.name });
         setConfirmIndex(0);
         setScreen('confirm');
       }
@@ -826,7 +826,7 @@ export default function App() {
   } else if (screen === 'price') {
     mood = 'happy';
     line = priceEdit?.purpose === 'reopen' ? 'EXTRA WORK $?' : 'HOW MUCH?';
-  } else if (screen === 'archive') line = pickPurpose === 'invoice' ? 'WHICH JOB?' : pickPurpose === 'summary' ? 'WHICH JOB?' : 'OLD JOBS!';
+  } else if (screen === 'archive') line = pickPurpose === 'invoice' ? 'INVOICE WHICH JOB?' : pickPurpose === 'summary' ? 'SUMMARY OF WHICH?' : 'REOPEN A JOB?';
   else if (screen === 'office') line = 'PAPERWORK...';
   const graceLeft = pending ? Math.max(0, Math.ceil((GRACE_MS - (now - pending.leftAt)) / 1000)) : 0;
   const graceShown = !!pending && (screen === 'tasks' || screen === 'jobs');
@@ -1040,7 +1040,15 @@ export default function App() {
                 <>
                   <Title
                     text={pickPurpose === 'invoice' ? 'Invoice a job' : pickPurpose === 'summary' ? 'Job summary' : 'Archive'}
-                    sub={pickList.length ? `${pickList.length} JOB${pickList.length > 1 ? 'S' : ''}` : 'EMPTY'}
+                    sub={
+                      pickPurpose === 'invoice'
+                        ? 'PICK = INVOICE'
+                        : pickPurpose === 'summary'
+                          ? 'PICK = SUMMARY'
+                          : pickList.length
+                            ? 'PICK = REOPEN'
+                            : 'EMPTY'
+                    }
                   />
                   {pickList.length ? (
                     <Menu
@@ -1114,7 +1122,9 @@ export default function App() {
               ? 'TAP KEYS · BACK = CANCEL'
               : screen === 'price'
                 ? 'TURN = $ · PRESS = SAVE'
-                : 'TOP BUTTONS = SEND TO SHEET'}
+                : screen === 'archive' && pickPurpose !== 'archive'
+                  ? `PRESS = ${pickPurpose === 'invoice' ? 'INVOICE' : 'SUMMARY'} · BACK = OFFICE`
+                  : 'TOP BUTTONS = SEND TO SHEET'}
         </div>
       </footer>
 
