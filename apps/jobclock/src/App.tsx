@@ -115,7 +115,7 @@ const OFFICE_ITEMS: { label: string; run: OfficeRun }[] = [
 const CONFIRM_OPTIONS: Record<Confirm['action'], string[]> = {
   delete: ['Keep it', 'Delete forever'],
   done: ['Not yet', 'Mark done'],
-  reopen: ['Cancel', 'Reopen, no extra bill', 'Reopen + bill extra'],
+  reopen: ['Cancel', 'Reopen, free', 'Reopen + bill'],
 };
 
 const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
@@ -767,12 +767,14 @@ export default function App() {
     line = priceEdit?.purpose === 'reopen' ? 'EXTRA WORK $?' : 'HOW MUCH?';
   } else if (screen === 'archive') line = 'OLD JOBS!';
   else if (screen === 'office') line = 'PAPERWORK...';
-  else if (pending) line = 'OOPS? 10S TO UNDO';
+  const graceLeft = pending ? Math.max(0, Math.ceil((GRACE_MS - (now - pending.leftAt)) / 1000)) : 0;
+  const graceShown = !!pending && (screen === 'tasks' || screen === 'jobs');
+  if (graceShown && !cheering) line = 'PICK IT AGAIN TO RESUME';
   if (cheering) {
     line = cheering;
     if (mood === 'idle') mood = 'happy';
   }
-  if (screen === 'jobs' && !cheering && !pending) line = allJobs.length ? 'PICK A JOB!' : 'ADD A JOB!';
+  if (screen === 'jobs' && !cheering && !graceShown) line = allJobs.length ? 'PICK A JOB!' : 'ADD A JOB!';
 
   const step = screen === 'jobs' || screen === 'keyboard' || screen === 'archive' || screen === 'office' ? 0 : screen === 'timer' ? 2 : 1;
   const studioMs = studioIn ? wallNow().getTime() - Date.parse(studioIn) : 0;
@@ -833,10 +835,17 @@ export default function App() {
               <div className="flex flex-1 items-center justify-center pt-2">
                 <Mascot mood={mood} line={line} />
               </div>
-              <div className={`flex h-[40px] shrink-0 items-center justify-center gap-2 ${bright}`}>
-                <span className={`inline-block h-[12px] w-[12px] bg-bg ${state === 'running' ? 'blink-dot' : ''}`} />
-                <span className={`text-[20px] font-bold ${state === 'idle' ? 'text-fg' : 'text-bg'}`}>{banner}</span>
-              </div>
+              {graceShown ? (
+                <div className="flex h-[40px] shrink-0 items-center justify-center gap-2 bg-hazard">
+                  <span className="blink-dot inline-block h-[12px] w-[12px] bg-bg" />
+                  <span className="text-[20px] font-bold text-hazard-ink">RESUME? {graceLeft}S</span>
+                </div>
+              ) : (
+                <div className={`flex h-[40px] shrink-0 items-center justify-center gap-2 ${bright}`}>
+                  <span className={`inline-block h-[12px] w-[12px] bg-bg ${state === 'running' ? 'blink-dot' : ''}`} />
+                  <span className={`text-[20px] font-bold ${state === 'idle' ? 'text-fg' : 'text-bg'}`}>{banner}</span>
+                </div>
+              )}
             </aside>
 
             <main className="plate flex flex-1 flex-col overflow-hidden bg-panel px-4 pb-2 pt-3">
@@ -906,8 +915,8 @@ export default function App() {
                     {confirm.action === 'delete'
                       ? `ALL ${formatHours(totalFor(confirm.job)).toUpperCase()} LOGGED WILL BE ERASED. CAN'T BE UNDONE.`
                       : confirm.action === 'reopen'
-                        ? 'ORIGINAL HOURS ARE KEPT SEPARATE. BILL THE EXTRA WORK?'
-                        : 'LEAVES THE LIST. INVOICE DRAFT ON MONDAY. HOURS STAY.'}
+                        ? 'ORIGINAL HOURS STAY SEPARATE. FREE TOUCH-UP, OR BILL THE EXTRA WORK?'
+                        : 'MOVES TO THE ARCHIVE. HOURS STAY. YOU CAN REOPEN IT ANYTIME.'}
                   </p>
                   <Menu
                     items={CONFIRM_OPTIONS[confirm.action].map((label, i) => ({
@@ -1005,12 +1014,6 @@ export default function App() {
                 </div>
               )}
 
-              {pending && (screen === 'tasks' || screen === 'jobs') && (
-                <div className="mb-1 mt-2 border-[3px] border-hazard bg-[#3a2e0c] px-3 py-2 text-[15px] leading-snug">
-                  STOPPED {pending.session.task.toUpperCase()} · PICK IT AGAIN IN{' '}
-                  {Math.max(0, Math.ceil((GRACE_MS - (now - pending.leftAt)) / 1000))}S TO RESUME
-                </div>
-              )}
             </main>
           </div>
         )}

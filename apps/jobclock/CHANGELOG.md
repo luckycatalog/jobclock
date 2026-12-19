@@ -1,5 +1,11 @@
 # Jobo
 
+## 0.6.1
+
+- Reopen choices fit on screen: Reopen, free / Reopen + bill.
+- Mark done no longer mentions a Monday invoice.
+- The 10-second resume countdown shows in the mascot's banner instead of a box that got cut off.
+
 ## 0.6.0
 
 - Price jobs on Jobo with the knob dial (right after adding a job, or Set price in its task list). Top buttons pick the step: $1, $10, $50, $500.
