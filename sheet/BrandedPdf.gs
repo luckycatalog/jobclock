@@ -541,3 +541,101 @@ function lc8JobFilePdf_(jsPDF, assets, j, biz) {
 
   return new Uint8Array(doc.output('arraybuffer'));
 }
+
+/**
+ * A branded report (tax set-aside, year-end packet): header, title, a grid of tiles, notes, then tables.
+ * r: { title, subtitle, kicker, tiles: [[label, value]], notes: [text], sections: [{ name, cols, widths (inches), align ('l'|'r'), rows, empty }], footer }
+ * a row whose first cell starts with __ is bold.
+ */
+function lc8ReportPdf_(jsPDF, assets, r, biz) {
+  var k = lc8Kit_(jsPDF, assets, biz);
+  var doc = k.doc, INCH = k.INCH, W = k.W, H = k.H, REG = k.REG, BOLD = k.BOLD;
+  var L = 0.75 * INCH, R = W - 0.75 * INCH;
+  var cut = function (t, f, size, maxW) {
+    t = String(t == null ? '' : t);
+    if (k.width(t, f, size) <= maxW) return t;
+    while (t.length > 1 && k.width(t + '\u2026', f, size) > maxW) t = t.slice(0, -1);
+    return t + '\u2026';
+  };
+  doc.setProperties({ title: r.title + (r.subtitle ? ' - ' + r.subtitle : ''), author: k.BIZ.owner });
+
+  var y = k.header(assets.mascot) - 0.55 * INCH;
+  if (r.kicker) { k.fill(k.GREY); k.spaced(r.kicker, W / 2, y, BOLD, 9, 2, true); y -= 0.38 * INCH; }
+  k.fill(k.INK);
+  k.wrap(r.title, BOLD, 22, R - L).forEach(function (l, i) { if (i) y -= 0.32 * INCH; k.font(BOLD, 22); k.drawCentre(W / 2, y, l, BOLD, 22); });
+  if (r.subtitle) { y -= 0.28 * INCH; k.fill(k.GREY); k.font(REG, 10.5); k.drawCentre(W / 2, y, r.subtitle, REG, 10.5); }
+
+  var tiles = r.tiles || [];
+  y -= 0.5 * INCH;
+  var tw = (R - L) / 3;
+  tiles.forEach(function (t, i) {
+    var x = L + (i % 3) * tw, ty = y - Math.floor(i / 3) * 0.95 * INCH;
+    k.stroke(k.RULE, 0.8);
+    doc.rect(x + 4, k.Y(ty + 0.14 * INCH), tw - 8, 0.82 * INCH, 'S');
+    k.fill(k.GREY);
+    k.spaced(t[0], x + 14, ty - 0.05 * INCH, REG, 8, 1.1);
+    k.fill(k.INK);
+    var size = k.width(t[1], BOLD, 17) > tw - 30 ? 13 : 17;
+    k.font(BOLD, size);
+    k.draw(x + 14, ty - 0.45 * INCH, t[1]);
+  });
+  y -= Math.ceil(tiles.length / 3) * 0.95 * INCH + 0.05 * INCH;
+  k.fill(k.GREY);
+  (r.notes || []).forEach(function (n) {
+    k.wrap(n, REG, 9, R - L).forEach(function (l) { k.font(REG, 9); k.draw(L, y, l); y -= 0.16 * INCH; });
+    y -= 0.06 * INCH;
+  });
+
+  var p = { y: y - 0.2 * INCH };
+  var footer = function () {
+    if (!r.footer) return;
+    k.fill(k.GREY); k.font(REG, 8);
+    k.drawCentre(W / 2, 0.55 * INCH, cut(r.footer, REG, 8, R - L), REG, 8);
+  };
+  footer();
+  var newPage = function () {
+    doc.addPage('letter');
+    k.fill(k.GREY); k.font(REG, 8.5);
+    k.draw(L, H - 0.55 * INCH, cut(k.BIZ.business_name.toUpperCase() + '  \u00b7  ' + r.title.toUpperCase() + (r.subtitle ? '  \u00b7  ' + r.subtitle : ''), REG, 8.5, R - L));
+    k.stroke(k.RULE, 0.8);
+    k.line(L, H - 0.65 * INCH, R, H - 0.65 * INCH);
+    p.y = H - 0.95 * INCH;
+    footer();
+  };
+  var need = function (h) { if (p.y - h < 0.85 * INCH) newPage(); };
+  (r.sections || []).forEach(function (s) {
+    need(1.0 * INCH);
+    p.y -= 0.15 * INCH;
+    k.fill(k.INK);
+    k.spaced(s.name, L, p.y, BOLD, 10.5, 1.6);
+    p.y -= 0.1 * INCH;
+    k.stroke(k.INK, 1);
+    k.line(L, p.y, R, p.y);
+    p.y -= 0.24 * INCH;
+    if (!s.rows.length) { k.fill(k.GREY); k.font(REG, 9.5); k.draw(L, p.y, s.empty || 'None.'); p.y -= 0.35 * INCH; return; }
+    var xs = [L];
+    s.widths.slice(0, -1).forEach(function (w) { xs.push(xs[xs.length - 1] + w * INCH); });
+    var drawRow = function (vals, f, color) {
+      vals.forEach(function (v, i) {
+        var w = s.widths[i] * INCH - 6;
+        k.font(f, 9.5); k.fill(color);
+        var text = cut(v, f, 9.5, w);
+        var x = s.align[i] === 'r' ? xs[i] + s.widths[i] * INCH - 4 - k.width(text, f, 9.5) : xs[i];
+        k.draw(x, p.y, text);
+      });
+    };
+    drawRow(s.cols, REG, k.GREY);
+    p.y -= 0.22 * INCH;
+    s.rows.forEach(function (row) {
+      if (p.y - 0.3 * INCH < 0.85 * INCH) { newPage(); drawRow(s.cols, REG, k.GREY); p.y -= 0.22 * INCH; }
+      var bold = String(row[0]).indexOf('__') === 0;
+      drawRow([String(row[0]).replace(/^_+/, '')].concat(row.slice(1)), bold ? BOLD : REG, k.INK);
+      p.y -= 0.08 * INCH;
+      k.stroke(k.RULE, 0.5);
+      k.line(L, p.y, R, p.y);
+      p.y -= 0.17 * INCH;
+    });
+    p.y -= 0.15 * INCH;
+  });
+  return new Uint8Array(doc.output('arraybuffer'));
+}

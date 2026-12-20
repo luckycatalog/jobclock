@@ -101,6 +101,10 @@ var SETTINGS_DEFAULTS = [
   ['Day rate', 600],
   ['Quote follow-up after (days)', 7],
   ['Mileage rate', 0.725],
+  ['Set-aside: self-employment %', 15.3],
+  ['Set-aside: federal income %', 12],
+  ['Set-aside: NY State %', 5.5],
+  ['Set-aside: NYC %', 3.5],
   ['Report email', ''],
   ['Receipt form', ''],
   ['Receipt form id', ''],
@@ -848,6 +852,7 @@ function hourly() {
   try { syncClients_(); } catch (err) { console.error('clients: ' + err); }
   try { ensureClientForm_(); } catch (err) { console.error('client form: ' + err); }
   try { clientEmailsFromReplies_(); } catch (err) { console.error('client replies: ' + err); }
+  try { taxChecks_(); } catch (err) { console.error('taxes: ' + err); }
   updateJobStats_();
   refreshJobChoices_();
   ensureJobFolders_();
@@ -2825,4 +2830,236 @@ function reportEmail_() {
 
 function escape_(s) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+
+// ---------- taxes: quarterly set-aside estimate and the year-end packet (Lucky Catalog 8 > Taxes > <year>) ----------
+
+// IRS and NY estimated-tax periods: Jan-Mar (due Apr 15), Apr-May (Jun 15), Jun-Aug (Sep 15), Sep-Dec (Jan 15 next year)
+function taxPeriods_(year) {
+  var d = function (y, m, day) { return new Date(y, m, day); };
+  return [
+    { q: 1, year: year, start: d(year, 0, 1), end: d(year, 3, 1), due: d(year, 3, 15) },
+    { q: 2, year: year, start: d(year, 3, 1), end: d(year, 5, 1), due: d(year, 5, 15) },
+    { q: 3, year: year, start: d(year, 5, 1), end: d(year, 8, 1), due: d(year, 8, 15) },
+    { q: 4, year: year, start: d(year, 8, 1), end: d(year + 1, 0, 1), due: d(year + 1, 0, 15) }
+  ];
+}
+
+function taxFolder_(year) {
+  var biz = String(getSetting_('Business name') || 'Lucky Catalog 8');
+  return child_(child_(child_(DriveApp.getRootFolder(), biz), 'Taxes'), String(year));
+}
+
+// income (client payments by receipt date), payment fees (Venmo), materials, miles in [start, end)
+function taxNumbers_(start, end) {
+  var inRange = function (v) { var d = asDate_(v); return d && d >= start && d < end; };
+  var docs = documentRows_();
+  var invAmount = {};
+  docs.forEach(function (d) { if (d.type === 'invoice') invAmount[d.number.toUpperCase()] = d.amount; });
+  var out = { income: 0, fees: 0, invoiced: 0, materials: 0, miles: 0, mileage: 0, payments: [], invoices: [], receipts: [], trips: [] };
+  docs.forEach(function (d) {
+    if (!inRange(d.date)) return;
+    if (d.type === 'invoice' && !/void|cancel/i.test(d.notes)) { out.invoiced += d.amount; out.invoices.push(d); }
+    if (d.type === 'receipt') {
+      out.income += d.amount;
+      out.payments.push(d);
+      if (/venmo/i.test(d.notes)) {
+        var paidFor = String(d.related || '').split(/[,\s]+/).reduce(function (a, n) { return a + (invAmount[n.toUpperCase()] || 0); }, 0);
+        if (paidFor > 0 && d.amount > paidFor) out.fees += d.amount - paidFor;
+      }
+    }
+  });
+  receiptRows_().forEach(function (r) { if (inRange(r.date)) { out.materials += r.amount; out.receipts.push(r); } });
+  mileageRows_().forEach(function (r) { if (inRange(r.date)) { out.miles += r.miles; out.trips.push(r); } });
+  out.mileage = out.miles * (Number(getSetting_('Mileage rate')) || 0.725);
+  out.net = out.income - out.fees - out.materials - out.mileage;
+  return out;
+}
+
+// a rough set-aside: SE tax on 92.35% of profit, income taxes on profit less half the SE tax. rates on Settings.
+function taxEstimate_(net) {
+  var st = settingsMap_();
+  var pct = function (key, d) { var v = st[key]; return (v === '' || v === undefined || isNaN(Number(v)) ? d : Number(v)) / 100; };
+  var profit = Math.max(0, net);
+  var se = profit * 0.9235 * pct('Set-aside: self-employment %', 15.3);
+  var base = Math.max(0, profit - se / 2);
+  var e = { se: se, fed: base * pct('Set-aside: federal income %', 12), ny: base * pct('Set-aside: NY State %', 5.5), nyc: base * pct('Set-aside: NYC %', 3.5) };
+  e.total = e.se + e.fed + e.ny + e.nyc;
+  e.state = e.ny + e.nyc;
+  return e;
+}
+
+// money taken off: −$46.71
+function moneyLess_(n) { return Number(n) ? '\u2212' + money_(Math.abs(n)) : money_(0); }
+
+function niceDay_(d) { return Utilities.formatDate(d, Session.getScriptTimeZone(), 'MMM d, yyyy'); }
+function isoDay_(d) { return Utilities.formatDate(d, Session.getScriptTimeZone(), 'yyyy-MM-dd'); }
+
+// period: one of taxPeriods_(). save: file it in Taxes/<year>. returns { file, blob, est, n }
+function taxReminderPdf_(period, save) {
+  var lastDay = new Date(period.end.getTime() - 86400000);
+  var n = taxNumbers_(period.start, period.end);
+  var est = taxEstimate_(n.net);
+  var ytd = taxNumbers_(new Date(period.year, 0, 1), period.end);
+  var ytdEst = taxEstimate_(ytd.net);
+  var m = money_;
+  var spec = {
+    kicker: 'ESTIMATE  \u00b7  NOT TAX ADVICE',
+    title: 'Quarterly tax set-aside',
+    subtitle: 'Q' + period.q + ' ' + period.year + '  \u00b7  ' + niceDay_(period.start) + ' \u2013 ' + niceDay_(lastDay) + '  \u00b7  due ' + niceDay_(period.due),
+    tiles: [['INCOME RECEIVED', m(n.income)], ['MATERIALS', m(n.materials)], ['MILEAGE DEDUCTION', m(n.mileage)],
+      ['NET PROFIT', m(n.net)], ['SET ASIDE', m(est.total)], ['PAY BY', niceDay_(period.due)]],
+    notes: [
+      'Set aside ' + m(est.total) + ': federal ' + m(est.se + est.fed) + ' (self-employment ' + m(est.se) + ' + income ' + m(est.fed) + ') and New York ' + m(est.state) + ' (state ' + m(est.ny) + ' + NYC ' + m(est.nyc) + ').',
+      'Rough estimate from the Job Clock sheet using the Set-aside rates on the Settings tab. It is not tax advice: your real tax depends on your whole year and other income. Check with your accountant before you pay. Federal: IRS Direct Pay (Form 1040-ES). New York State and NYC: NY Online Services (IT-2105).'
+    ],
+    sections: [
+      { name: 'ESTIMATE', cols: ['', 'This period', 'Year to date'], widths: [3.6, 1.7, 1.7], align: ['l', 'r', 'r'], rows: [
+        ['Income received (client payments)', m(n.income), m(ytd.income)],
+        ['Payment fees (Venmo)', moneyLess_(n.fees), moneyLess_(ytd.fees)],
+        ['Materials and supplies', moneyLess_(n.materials), moneyLess_(ytd.materials)],
+        ['Mileage (' + Math.round(n.miles) + ' mi this period)', moneyLess_(n.mileage), moneyLess_(ytd.mileage)],
+        ['__Net profit', m(n.net), m(ytd.net)],
+        ['Self-employment tax', m(est.se), m(ytdEst.se)],
+        ['Federal income tax', m(est.fed), m(ytdEst.fed)],
+        ['NY State income tax', m(est.ny), m(ytdEst.ny)],
+        ['NYC income tax', m(est.nyc), m(ytdEst.nyc)],
+        ['__Set aside', m(est.total), m(ytdEst.total)]
+      ] },
+      { name: 'PAYMENTS RECEIVED', cols: ['Date', 'Receipt', 'Client', 'Job', 'Amount'], widths: [1.0, 1.1, 1.7, 2.0, 1.2], align: ['l', 'l', 'l', 'l', 'r'],
+        rows: n.payments.map(function (d) { return [isoDay_(asDate_(d.date)), d.number, d.client, d.job, m(d.amount)]; }), empty: 'No payments recorded in this period.' },
+      { name: 'MATERIALS AND SUPPLIES', cols: ['Date', 'Vendor', 'Job', 'What', 'Amount'], widths: [1.0, 1.6, 1.6, 1.6, 1.2], align: ['l', 'l', 'l', 'l', 'r'],
+        rows: n.receipts.map(function (r) { return [isoDay_(asDate_(r.date)), r.vendor, r.job, r.what || r.notes, m(r.amount)]; }), empty: 'No material receipts in this period.' }
+    ],
+    footer: 'Estimate only, from the Job Clock sheet. Made ' + niceDay_(new Date()) + '.'
+  };
+  var assets = brandAssets_();
+  var name = period.year + ' Q' + period.q + ' tax set-aside (estimate).pdf';
+  var blob = pdfBlob_(lc8ReportPdf_(assets.jsPDF, assets, spec), name);
+  var file = null;
+  if (save) {
+    var folder = taxFolder_(period.year);
+    var old = folder.getFilesByName(name);
+    while (old.hasNext()) old.next().setTrashed(true);
+    file = folder.createFile(blob);
+  }
+  return { file: file, blob: blob, est: est, n: n, spec: spec };
+}
+
+function sendTaxReminder_(period, save, test) {
+  var x = taxReminderPdf_(period, save);
+  MailApp.sendEmail({
+    to: reportEmail_(),
+    subject: (test ? '(Test) ' : '') + 'Set aside ' + money_(x.est.total) + ' for Q' + period.q + ' taxes, due ' + niceDay_(period.due),
+    htmlBody: '<p>Estimated tax for Q' + period.q + ' ' + period.year + ' is due <b>' + niceDay_(period.due) + '</b>.</p>' +
+      '<p>Net profit this period: <b>' + money_(x.n.net) + '</b> (income ' + money_(x.n.income) + ', minus materials, mileage and payment fees).<br>' +
+      'Rough set-aside: <b>' + money_(x.est.total) + '</b>: federal ' + money_(x.est.se + x.est.fed) + ', New York ' + money_(x.est.state) + '.</p>' +
+      '<p>This is an estimate from your Job Clock sheet, not tax advice. Check with your accountant before you pay.</p>' +
+      (x.file ? '<p><a href="' + x.file.getUrl() + '">PDF in Drive</a> (Lucky Catalog 8 \u203a Taxes \u203a ' + period.year + ')</p>' : '<p>Test only: nothing was saved.</p>'),
+    attachments: [x.blob]
+  });
+  return x;
+}
+
+// year-end packet for the accountant: income, invoices, materials, miles and the mileage deduction. no hours.
+function yearEndPdf_(year, save) {
+  var start = new Date(year, 0, 1), end = new Date(year + 1, 0, 1);
+  var now = new Date();
+  var partial = now < end;
+  var n = taxNumbers_(start, end);
+  var m = money_;
+  var rate = Number(getSetting_('Mileage rate')) || 0.725;
+  var months = [];
+  for (var i = 0; i < 12; i++) {
+    var a = new Date(year, i, 1), b = new Date(year, i + 1, 1);
+    if (a > now) break;
+    var x = taxNumbers_(a, b);
+    months.push([Utilities.formatDate(a, Session.getScriptTimeZone(), 'MMMM'), m(x.income), m(x.invoiced), m(x.materials), String(Math.round(x.miles * 10) / 10), m(x.mileage)]);
+  }
+  months.push(['__Total', m(n.income), m(n.invoiced), m(n.materials), String(Math.round(n.miles * 10) / 10), m(n.mileage)]);
+  var byJob = {};
+  n.receipts.forEach(function (r) { var k = r.job || 'Shop'; byJob[k] = (byJob[k] || 0) + r.amount; });
+  var noReceipt = n.receipts.filter(function (r) { return /no receipt/i.test(r.photo + ' ' + r.notes); }).length;
+  var jobsDone = 0;
+  var jobs = ss_().getSheetByName(TAB.jobs);
+  if (jobs && jobs.getLastRow() > 1) jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues().forEach(function (r) {
+    var d = asDate_(r[J.completed - 1]);
+    if (d && d >= start && d < end) jobsDone++;
+  });
+  var spec = {
+    kicker: partial ? 'YEAR TO DATE  \u00b7  ' + niceDay_(now).toUpperCase() : 'FOR YOUR ACCOUNTANT',
+    title: year + ' year-end packet',
+    subtitle: 'Jan 1 \u2013 Dec 31, ' + year + '  \u00b7  cash basis (income = payments received)',
+    tiles: [['INCOME RECEIVED', m(n.income)], ['INVOICED', m(n.invoiced)], ['MATERIALS', m(n.materials)],
+      ['BUSINESS MILES', String(Math.round(n.miles * 10) / 10) + ' mi'], ['MILEAGE DEDUCTION', m(n.mileage)], ['NET PROFIT', m(n.net)]],
+    notes: [
+      'Net profit = income received ' + m(n.income) + ' \u2212 payment fees ' + m(n.fees) + ' \u2212 materials ' + m(n.materials) + ' \u2212 mileage ' + m(n.mileage) + ' (' + (Math.round(n.miles * 10) / 10) + ' mi at the standard rate of $' + rate + '/mi). Jobs completed: ' + jobsDone + '.',
+      n.receipts.length + ' material entries' + (noReceipt ? ', ' + noReceipt + ' logged without a receipt (date, vendor, amount and job written down)' : '') + '. Receipt photos and PDFs are in each job\u2019s Drive folder.'
+    ],
+    sections: [
+      { name: 'BY MONTH', cols: ['Month', 'Income', 'Invoiced', 'Materials', 'Miles', 'Mileage $'], widths: [1.4, 1.15, 1.15, 1.15, 0.85, 1.1], align: ['l', 'r', 'r', 'r', 'r', 'r'], rows: months },
+      { name: 'PAYMENTS RECEIVED', cols: ['Date', 'Receipt', 'Client', 'Job', 'Amount'], widths: [1.0, 1.1, 1.7, 2.0, 1.2], align: ['l', 'l', 'l', 'l', 'r'],
+        rows: n.payments.map(function (d) { return [isoDay_(asDate_(d.date)), d.number, d.client, d.job, m(d.amount)]; }).concat(n.fees ? [['', '', 'Venmo fees paid', '', moneyLess_(n.fees)]] : []) },
+      { name: 'INVOICES ISSUED', cols: ['Date', 'Invoice', 'Client', 'Job', 'Amount'], widths: [1.0, 1.1, 1.7, 2.0, 1.2], align: ['l', 'l', 'l', 'l', 'r'],
+        rows: n.invoices.map(function (d) { return [isoDay_(asDate_(d.date)), d.number, d.client, d.job, m(d.amount)]; }) },
+      { name: 'MATERIALS AND SUPPLIES BY JOB', cols: ['Job', 'Amount'], widths: [5.8, 1.2], align: ['l', 'r'],
+        rows: Object.keys(byJob).sort().map(function (k) { return [k, m(byJob[k])]; }) },
+      { name: 'MATERIALS AND SUPPLIES', cols: ['Date', 'Vendor', 'Job', 'What', 'Amount'], widths: [1.0, 1.6, 1.6, 1.6, 1.2], align: ['l', 'l', 'l', 'l', 'r'],
+        rows: n.receipts.map(function (r) { return [isoDay_(asDate_(r.date)), r.vendor, r.job, r.what || r.notes, m(r.amount)]; }) },
+      { name: 'MILEAGE LOG', cols: ['Date', 'Job', 'Notes', 'Miles'], widths: [1.0, 2.4, 2.7, 0.9], align: ['l', 'l', 'l', 'r'],
+        rows: n.trips.map(function (t) { return [isoDay_(asDate_(t.date)), t.job, t.notes, String(t.miles)]; }) }
+    ],
+    footer: 'From the Job Clock sheet (Documents, Receipts and Mileage tabs). Made ' + niceDay_(now) + '.'
+  };
+  var assets = brandAssets_();
+  var name = year + ' year-end packet' + (partial ? ' (so far)' : '') + '.pdf';
+  var blob = pdfBlob_(lc8ReportPdf_(assets.jsPDF, assets, spec), name);
+  var file = null;
+  if (save) {
+    var folder = taxFolder_(year);
+    var old = folder.getFilesByName(name);
+    while (old.hasNext()) old.next().setTrashed(true);
+    file = folder.createFile(blob);
+  }
+  MailApp.sendEmail({
+    to: reportEmail_(),
+    subject: (save ? '' : '(Test) ') + year + ' year-end packet' + (partial ? ' (so far)' : ''),
+    htmlBody: '<p>Income received <b>' + m(n.income) + '</b> · materials ' + m(n.materials) + ' · ' + (Math.round(n.miles * 10) / 10) + ' business miles (' + m(n.mileage) + ') · net profit <b>' + m(n.net) + '</b>.</p>' +
+      '<p>One PDF for your accountant is attached.' + (file ? ' Saved in Lucky Catalog 8 \u203a Taxes \u203a ' + year + ': <a href="' + file.getUrl() + '">PDF in Drive</a>.' : ' Test only: nothing was saved.') + '</p>',
+    attachments: [blob]
+  });
+  return { file: file, blob: blob, n: n };
+}
+
+// hourly: the quarterly reminder from 14 days before each due date, and the year-end packet from Jan 2. each once.
+function taxChecks_() {
+  var done = doneSet_('taxDone');
+  var now = new Date();
+  var y = now.getFullYear();
+  taxPeriods_(y - 1).concat(taxPeriods_(y)).forEach(function (p) {
+    var key = p.year + '-Q' + p.q;
+    if (done[key.toUpperCase()]) return;
+    var from = new Date(p.due.getTime() - 14 * 86400000);
+    if (now >= from && now < p.due && now >= p.end) {
+      sendTaxReminder_(p, true, false);
+      markDone_('taxDone', key);
+    }
+  });
+  if (now.getMonth() === 0 && now.getDate() >= 2 && !done[('year-' + (y - 1)).toUpperCase()]) {
+    yearEndPdf_(y - 1, true);
+    markDone_('taxDone', 'year-' + (y - 1));
+  }
+}
+
+// run from the editor: the current quarter so far, emailed to you (nothing saved)
+function testTaxReminder() {
+  var now = new Date();
+  var p = taxPeriods_(now.getFullYear()).filter(function (x) { return now >= x.start && now < x.end; })[0];
+  sendTaxReminder_(p, false, true);
+}
+
+// run from the editor: this year's packet so far, emailed to you (nothing saved)
+function testYearEnd() {
+  yearEndPdf_(new Date().getFullYear(), false);
 }
