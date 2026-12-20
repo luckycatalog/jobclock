@@ -664,7 +664,7 @@ function sundayReport() {
     }).join('') + '</table>' +
     '<p><a href="' + ss_().getUrl() + '">Open the sheet</a></p>';
   var pdf = weeklyPdf_(week);
-  MailApp.sendEmail({ to: reportEmail_(), subject: getSetting_('Business name') + ' · week of ' + label, htmlBody: html + '<p>The full report is attached as a PDF.</p>', attachments: [pdf] });
+  MailApp.sendEmail({ to: weeklyEmail_(), subject: getSetting_('Business name') + ' · week of ' + label, htmlBody: html + '<p>The full report is attached as a PDF.</p>', attachments: [pdf] });
 }
 
 // ---------- weekly PDF report ----------
@@ -1216,6 +1216,11 @@ function asDate_(v) {
   if (!v) return null;
   var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v));
   return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+}
+
+// the Sunday report can go to more inboxes than everything else
+function weeklyEmail_() {
+  return String(getSetting_('Weekly report email') || reportEmail_());
 }
 
 function reportEmail_() {
