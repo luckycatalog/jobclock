@@ -5,7 +5,7 @@
  *   - receives time logged on the Car Thing (and jobs you add there) into the Log and Jobs tabs
  *   - keeps a receipt form for material receipts, with a yes/no for adding them to the invoice
  *   - Sunday 7pm: weekly report (Monday to Sunday) emailed to you and written to the Weekly tab
- *   - invoice requests from Jobo Office: marks the job "Requested"; Claude makes the branded invoice PDF
+ *   - Jobo Office > Invoice a job: makes the branded invoice PDF (BrandedPdf.gs), files and logs it, emails it to you
  *   - every job gets its own Drive folder in Jobs (hourly, and right away for jobs added on Jobo)
  *   - quotes: Jobo offers open quotes (Documents tab) when adding a job; the Quote column links them,
  *     and the quote's PDF moves into the job's folder. You can also type a quote number into the Quote column.
@@ -20,6 +20,9 @@
  *      paste it as "Sheet script URL", and enter the same SYNC_KEY as "Sync key".
  *   6. Open the receipt form (its link is in the Settings tab), click "Add question", choose
  *      "File upload", and title it exactly: Receipt photo
+ *
+ * Branded invoices need a second file: in Apps Script click + > Script, name it BrandedPdf, paste sheet/BrandedPdf.gs.
+ * Then run testBrandedInvoice once and approve the new permission (it downloads fonts from this repo); it emails a sample.
  *
  * After changing this code later: Deploy > Manage deployments > edit (pencil) > Version: New version > Deploy.
  * That keeps the same URL, so nothing changes on the Car Thing.
@@ -236,11 +239,19 @@ function doPost(e) {
     if (body.run === 'report') { weeklyPdfNow(); result.ran = 'report'; }
     if (body.run === 'invoices') {
       result.ran = 'invoices';
-      var inv = requestInvoice_(body.job ? String(body.job) : '');
-      result.invoices = 0; // old Jobo versions read this as "emailed"
+      var inv;
+      try {
+        inv = requestInvoice_(body.job ? String(body.job) : '');
+      } catch (err) {
+        // stays "Requested"; hourly() tries again
+        inv = { made: [], problems: [], already: '', requested: 1, error: String(err && err.message || err) };
+      }
+      result.invoices = inv.made.length;
+      result.made = inv.made;
+      result.problems = inv.problems;
       result.requested = inv.requested;
-      result.pending = inv.pending;
       result.already = inv.already;
+      if (inv.error) result.invoiceError = inv.error;
     }
     if (body.run === 'job' && body.job) { jobSummaryNow(body.job); result.ran = 'job'; }
     return reply_(result);
@@ -552,6 +563,7 @@ function hourly() {
   refreshJobChoices_();
   ensureJobFolders_();
   fileLinkedQuotes_();
+  try { makeRequestedInvoices_(); } catch (err) { console.error('invoices: ' + err); }
 }
 
 // ---------- quotes, Drive folders and renames ----------
@@ -1286,24 +1298,30 @@ function weekRange_(now) {
   return { start: start, end: end };
 }
 
-// ---------- invoice requests (branded invoices are made by Claude) ----------
+// ---------- branded invoices (made right here, same layout as the lc8-documents skill) ----------
 
-// Jobo's Office > Invoice a job only marks the job here. The branded invoice PDF is made by
-// Claude with the lc8-documents skill (it can't run inside Apps Script): a scheduled Claude task
-// looks for "Requested" in the Jobs tab's Invoice / Extra invoice columns, makes the PDF, files it
-// in the job's Drive folder, logs it on the Documents tab, writes the number over "Requested"
-// and emails it to the report email. Nothing goes to clients.
+// Jobo's Office > Invoice a job marks the job "Requested" in the Jobs tab's Invoice column (or Extra
+// invoice, for billed work after a reopen) and makes the branded PDF on the spot: next invoice number
+// from Settings, PDF filed in the job's Drive folder, a row on the Documents tab, the number written over
+// "Requested", and the PDF emailed to the report email. Nothing ever goes to a client.
+// If it can't be made (no client name or price), the cell says "Needs info: ..." and the email says what's
+// missing; fix the row and press Invoice again. Anything left "Requested" is retried by hourly().
 var REQUESTED = 'Requested';
+var NEEDS_INFO = 'Needs info';
 
 function isRequested_(v) {
   return String(v || '').trim().toLowerCase() === REQUESTED.toLowerCase();
 }
 
-// returns { requested: n, already: 'LC8-1001' or '', pending: n }
+function needsInfo_(v) {
+  return String(v || '').trim().toLowerCase().indexOf(NEEDS_INFO.toLowerCase()) === 0;
+}
+
+// returns { made: ['LC8-1001'], problems: ['no client name'], already: 'LC8-1001' or '', requested: n }
 function requestInvoice_(jobName) {
   var only = String(jobName || '').trim().toLowerCase();
   var jobs = ss_().getSheetByName(TAB.jobs);
-  var out = { requested: 0, already: '', pending: 0 };
+  var out = { made: [], problems: [], already: '', requested: 0 };
   if (!only || jobs.getLastRow() < 2) return out;
   var data = jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues();
   for (var i = 0; i < data.length; i++) {
@@ -1314,40 +1332,218 @@ function requestInvoice_(jobName) {
     var inv = r[J.invoice - 1];
     var extra = r[J.extraInvoice - 1];
     var wantsExtra = asDate_(r[J.reopened - 1]) && String(r[J.billExtra - 1]) === 'Yes';
-    if (!inv) { jobs.getRange(row, J.invoice).setValue(REQUESTED); out.requested++; }
-    else if (isRequested_(inv)) out.pending++;
-    if (wantsExtra) {
-      if (!extra) { jobs.getRange(row, J.extraInvoice).setValue(REQUESTED); out.requested++; }
-      else if (isRequested_(extra)) out.pending++;
-    }
-    if (!out.requested && !out.pending) {
-      // already invoiced: email the existing branded invoice(s) again
-      var sent = [inv, wantsExtra ? extra : ''].filter(function (v) { return v && !isRequested_(v); }).map(cellText_);
+    var open = function (v) { return !v || isRequested_(v) || needsInfo_(v); };
+    if (open(inv)) { jobs.getRange(row, J.invoice).setValue(REQUESTED); out.requested++; }
+    if (wantsExtra && open(extra)) { jobs.getRange(row, J.extraInvoice).setValue(REQUESTED); out.requested++; }
+    if (!out.requested) {
+      // already invoiced: email the existing invoice(s) again
+      var sent = [inv, wantsExtra ? extra : ''].filter(function (v) { return v && !open(v); }).map(cellText_);
       if (sent.length) {
         resendInvoices_(name, sent);
         out.already = sent[sent.length - 1];
       }
+      return out;
     }
+    SpreadsheetApp.flush();
+    var res = makeRequestedInvoices_(name);
+    out.made = res.made;
+    out.problems = res.problems;
     break;
   }
   return out;
+}
+
+// makes every "Requested" invoice (one job, or all when no name is given). safe to run again.
+function makeRequestedInvoices_(onlyJob) {
+  var only = String(onlyJob || '').trim().toLowerCase();
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  var res = { made: [], problems: [] };
+  try {
+    var jobs = ss_().getSheetByName(TAB.jobs);
+    if (!jobs || jobs.getLastRow() < 2) return res;
+    var data = jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues();
+    var todo = [];
+    data.forEach(function (r, i) {
+      var name = String(r[J.job - 1]).trim();
+      if (!name || (only && name.toLowerCase() !== only)) return;
+      if (isRequested_(r[J.invoice - 1])) todo.push({ row: i + 2, r: r, extra: false });
+      if (isRequested_(r[J.extraInvoice - 1])) todo.push({ row: i + 2, r: r, extra: true });
+    });
+    if (!todo.length) return res;
+    var assets = brandAssets_();
+    var made = [];
+    todo.forEach(function (t) {
+      var x = makeInvoice_(jobs, t.row, t.r, t.extra, assets);
+      if (x.number) made.push(x);
+      else res.problems.push(x.problem);
+    });
+    if (made.length) {
+      MailApp.sendEmail({
+        to: reportEmail_(),
+        subject: made.length === 1 ? 'Invoice ready: ' + made[0].job + ' ' + made[0].number : made.length + ' invoices ready',
+        htmlBody: '<p>' + made.map(function (m) {
+          return '<b>' + escape_(m.number) + '</b> · ' + escape_(m.job) + ' · ' + escape_(m.total) + ' · <a href="' + m.url + '">PDF in Drive</a> (filed to ' + escape_(m.folder) + ')' + (m.note ? '<br><i>' + escape_(m.note) + '</i>' : '');
+        }).join('</p><p>') + '</p><p>Nothing was sent to the client.</p>',
+        attachments: made.map(function (m) { return m.blob; })
+      });
+      res.made = made.map(function (m) { return m.number; });
+    }
+    return res;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function makeInvoice_(jobs, row, r, extra, assets) {
+  var name = String(r[J.job - 1]).trim();
+  var col = extra ? J.extraInvoice : J.invoice;
+  var price = Number(extra ? r[J.extraPrice - 1] : r[J.price - 1]) || 0;
+  var client = String(r[J.client - 1] || '').trim();
+  var missing = [];
+  if (!client) missing.push('client name');
+  if (!(price > 0)) missing.push(extra ? 'extra price' : 'price');
+  if (missing.length) {
+    jobs.getRange(row, col).setValue(NEEDS_INFO + ': ' + missing.join(', '));
+    var why = name + (extra ? ' (additional work)' : '') + ': no ' + missing.join(' or ');
+    MailApp.sendEmail({ to: reportEmail_(), subject: 'Invoice not made: ' + name, htmlBody: '<p>' + escape_(why) + '.</p><p>Fill it in on the Jobs tab, then press Invoice a job on Jobo again.</p>' });
+    return { problem: why };
+  }
+
+  var tz = Session.getScriptTimeZone();
+  var settings = settingsMap_();
+  var prefix = String(settings['Invoice prefix'] || 'LC8-');
+  var next = Number(settings['Next invoice number']) || 1001;
+  var number = prefix + next;
+  var date = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+  var reopened = asDate_(r[J.reopened - 1]);
+  var title = extra ? name + ' (additional work)' : name;
+
+  // material receipts marked "Add to invoice?" = Yes (extra work: only those since the reopen)
+  var billed = receiptRows_().filter(function (x) {
+    if (x.job !== name || !x.bill) return false;
+    if (!extra) return true;
+    var d = asDate_(x.date);
+    return d && reopened && d >= reopened;
+  });
+  var items = [{ description: title, amount: price }];
+  billed.forEach(function (b) {
+    items.push({ description: 'Materials: ' + (b.vendor || 'receipt') + (b.notes ? ' (' + b.notes + ')' : ''), amount: b.amount });
+  });
+  var photos = [], skipped = [];
+  billed.forEach(function (b) {
+    if (!b.fileId) return;
+    try {
+      var blob = DriveApp.getFileById(b.fileId).getBlob();
+      var type = blob.getContentType();
+      var format = type === 'image/jpeg' ? 'JPEG' : type === 'image/png' ? 'PNG' : '';
+      if (format) photos.push({ data: Utilities.base64Encode(blob.getBytes()), format: format });
+      else skipped.push((b.vendor || 'receipt') + ' (' + type + ')');
+    } catch (err) {
+      skipped.push(b.vendor || 'receipt');
+    }
+  });
+
+  var spec = {
+    type: 'invoice', number: number, date: date, job: title,
+    client: { name: client, email: String(r[J.email - 1] || '').trim(), address: String(r[J.address - 1] || '').trim() },
+    items: items,
+    payment_terms: String(settings['Payment terms'] || ''),
+    payment_instructions: String(settings['Payment instructions'] || '')
+  };
+  var bytes = lc8DocPdf_(assets.jsPDF, { regular: assets.regular, bold: assets.bold, mascot: assets.mascot, photos: photos }, spec);
+  var total = items.reduce(function (a, it) { return a + (Number(it.amount) || 0); }, 0);
+
+  var fileName = date + ' ' + title + ' - Invoice ' + number + '.pdf';
+  var blob = Utilities.newBlob(Array.prototype.slice.call(bytes).map(function (b) { return b > 127 ? b - 256 : b; }), 'application/pdf', fileName);
+  var folder = jobFolderFor_(jobs, row, name);
+  var file = folder.createFile(blob);
+
+  // only now that the PDF exists: number, Documents row, Jobs cell
+  setSetting_('Next invoice number', next + 1);
+  var related = extra ? cellText_(jobs.getRange(row, J.invoice).getFormula() || r[J.invoice - 1]) : String(r[J.quote - 1] || '').trim();
+  var docs = ss_().getSheetByName(TAB.documents) || ss_().insertSheet(TAB.documents);
+  if (docs.getLastRow() === 0) docs.appendRow(['Number', 'Type', 'Date', 'Job', 'Client', 'Amount', 'Related to', 'File link', 'Notes']);
+  docs.appendRow([number, 'Invoice', date, name, client, total, related, file.getUrl(), extra ? 'Additional work after reopen. Made from Jobo' : 'Made from Jobo']);
+  jobs.getRange(row, col).setFormula('=HYPERLINK("' + file.getUrl() + '","' + number + '")');
+  SpreadsheetApp.flush();
+
+  return { number: number, job: title, total: '$' + total.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','), url: file.getUrl(), folder: folder.getName(), blob: blob,
+    note: skipped.length ? 'Receipt photos not attached (only JPEG/PNG can go in the PDF): ' + skipped.join(', ') : '' };
+}
+
+// the job's own folder (Jobs tab "Drive folder"); made in the Jobs folder if missing or broken
+function jobFolderFor_(jobs, row, name) {
+  var id = idFromUrl_(String(jobs.getRange(row, J.folder).getValue() || ''));
+  if (id) {
+    try { return DriveApp.getFolderById(id); } catch (err) {}
+  }
+  var folder = child_(jobsFolder_(), name);
+  jobs.getRange(row, J.folder).setValue(folder.getUrl());
+  return folder;
+}
+
+// fonts, mascot and the PDF library, from this repo's sheet/assets (checked against fixed hashes)
+var ASSET_BASE = 'https://raw.githubusercontent.com/luckycatalog/jobclock/main/sheet/assets/';
+var ASSET_SHA256 = {
+  'jspdf.umd.min.js': 'e6551fcdc32f09d6853b2c5126d18d01d9447e0da618a41a11ebeee0f6c20d54',
+  'DejaVuSans.ttf': 'ae7b7855e115a5966d8b1b3f80f254ccc117ec86f9965e202ee2940453837280',
+  'DejaVuSans-Bold.ttf': '5c1247acef7f2b8522a31742c76d6adcb5569bacc0be7ceaa4dc39dd252ce895',
+  'mascot.png': '95899340a7f7e2179cf7af3016ac6122bf891f6720e51387d46eb82216a41aec'
+};
+
+function fetchAsset_(name) {
+  var res = UrlFetchApp.fetch(ASSET_BASE + name, { muteHttpExceptions: true });
+  if (res.getResponseCode() !== 200) throw new Error('could not fetch ' + name + ' (' + res.getResponseCode() + ')');
+  var bytes = res.getContent();
+  var hex = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes).map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join('');
+  if (hex !== ASSET_SHA256[name]) throw new Error(name + ' does not match its checksum');
+  return bytes;
+}
+
+function brandAssets_() {
+  var g = globalThis;
+  lc8Polyfill_(g);
+  if (!g.jspdf) (0, eval)(Utilities.newBlob(fetchAsset_('jspdf.umd.min.js')).getDataAsString());
+  return {
+    jsPDF: g.jspdf.jsPDF,
+    regular: Utilities.base64Encode(fetchAsset_('DejaVuSans.ttf')),
+    bold: Utilities.base64Encode(fetchAsset_('DejaVuSans-Bold.ttf')),
+    mascot: Utilities.base64Encode(fetchAsset_('mascot.png'))
+  };
+}
+
+// run from the Apps Script editor to check the branded PDF: emails a sample invoice (no number used, nothing logged)
+function testBrandedInvoice() {
+  var a = brandAssets_();
+  var bytes = lc8DocPdf_(a.jsPDF, a, { type: 'invoice', number: 'LC8-SAMPLE', date: Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd'),
+    job: 'Sample job', client: { name: 'Sample client', email: 'client@example.com', address: '1 Example St, Brooklyn, NY' }, items: [{ description: 'Sample job', amount: 1200 }],
+    payment_terms: String(getSetting_('Payment terms') || '') });
+  var blob = Utilities.newBlob(Array.prototype.slice.call(bytes).map(function (b) { return b > 127 ? b - 256 : b; }), 'application/pdf', 'Sample invoice.pdf');
+  MailApp.sendEmail({ to: reportEmail_(), subject: 'Sample branded invoice (test)', body: 'Test PDF from the sheet script. Nothing was logged.', attachments: [blob] });
 }
 
 function cellText_(v) {
   return String(v).replace(/^=HYPERLINK\("[^"]*","([^"]*)"\)$/, '$1').trim();
 }
 
-// file links for invoice numbers, from the Documents tab
+// emails existing invoices again (PDF attached when it can be opened), found on the Documents tab
 function resendInvoices_(name, numbers) {
   var docs = ss_().getSheetByName(TAB.documents);
   var links = {};
   if (docs && docs.getLastRow() > 1) {
     docs.getRange(2, 1, docs.getLastRow() - 1, 8).getValues().forEach(function (d) {
-      var n = String(d[0]).trim();
-      if (numbers.indexOf(n) >= 0 && d[7]) links[n] = String(d[7]);
+      var n = String(d[D.number - 1]).trim();
+      if (numbers.indexOf(n) >= 0 && d[D.link - 1]) links[n] = String(d[D.link - 1]);
     });
   }
-  MailApp.sendEmail({ to: reportEmail_(), subject: name + ' was already invoiced', htmlBody: '<p>No new invoice made. Existing:</p><ul>' + numbers.map(function (n) {
+  var files = [];
+  numbers.forEach(function (n) {
+    var id = links[n] && idFromUrl_(links[n]);
+    if (!id) return;
+    try { files.push(DriveApp.getFileById(id).getBlob()); } catch (err) {}
+  });
+  MailApp.sendEmail({ to: reportEmail_(), subject: name + ' was already invoiced', attachments: files, htmlBody: '<p>No new invoice made. Existing:</p><ul>' + numbers.map(function (n) {
     return '<li><b>' + escape_(n) + '</b> · ' + escape_(name) + (links[n] ? ' · <a href="' + links[n] + '">PDF</a>' : ' · (file link not found on the Documents tab)') + '</li>';
   }).join('') + '</ul>' });
 }

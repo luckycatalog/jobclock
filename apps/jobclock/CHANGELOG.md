@@ -1,5 +1,10 @@
 # Jobo
 
+## 0.7.2
+
+- Office > Invoice a job is instant again: the sheet script makes the branded invoice PDF right away (same layout as the ones Claude makes), files it in the job's folder, logs it on the Documents tab and emails it to you. Jobo says LC8-1001 EMAILED! When the job has no client name or price, Jobo says so and nothing is numbered.
+- Needs the matching sheet script (Code.gs and BrandedPdf.gs).
+
 ## 0.7.1
 
 - Office > Invoice a job now asks for a branded invoice: the sheet marks the job "Requested" and Claude makes the branded PDF within the hour, files it in the job folder, logs it on the Documents tab and emails it to you. Jobo says INVOICE REQUESTED! If the job already has an invoice, its PDF link is emailed again.
