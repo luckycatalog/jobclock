@@ -2013,6 +2013,18 @@ function clientPageUrl_(quote) {
   return base + (quote ? (base.indexOf('?') < 0 ? '?' : '&') + 'q=' + encodeURIComponent(quote) : '');
 }
 
+// the Drive folder a file sits in. Emails that attach a PDF link its folder, not the file: Gmail shows a file
+// link as a second attachment card, so the PDF looked attached twice.
+function folderUrl_(fileOrUrl) {
+  try {
+    var f = typeof fileOrUrl === 'string' ? DriveApp.getFileById(idFromUrl_(fileOrUrl)) : fileOrUrl;
+    var parents = f.getParents();
+    return parents.hasNext() ? parents.next().getUrl() : '';
+  } catch (err) {
+    return '';
+  }
+}
+
 function pdfBlob_(bytes, name) {
   return Utilities.newBlob(Array.prototype.slice.call(bytes).map(function (b) { return b > 127 ? b - 256 : b; }), 'application/pdf', name);
 }
@@ -2066,7 +2078,7 @@ function resendInvoices_(name, numbers) {
     try { files.push(DriveApp.getFileById(id).getBlob()); } catch (err) {}
   });
   MailApp.sendEmail({ to: reportEmail_(), subject: name + ' was already invoiced', attachments: files, htmlBody: '<p>No new invoice made. Existing:</p><ul>' + numbers.map(function (n) {
-    return '<li><b>' + escape_(n) + '</b> · ' + escape_(name) + (links[n] ? ' · <a href="' + links[n] + '">PDF</a>' : ' · (file link not found on the Documents tab)') + '</li>';
+    return '<li><b>' + escape_(n) + '</b> · ' + escape_(name) + (links[n] ? ' · PDF attached' : ' · (file link not found on the Documents tab)') + '</li>';
   }).join('') + '</ul>' });
 }
 
@@ -2515,7 +2527,7 @@ function docDraft_(d) {
   }
   var body = 'Hi ' + first + ',\n\n' + msg + sign;
   var html = '<p><b>' + escape_(d.number) + '</b> · ' + escape_(d.line || d.title) + ' · ' + escape_(money_(d.amount)) + (d.deposit ? ' · ' + d.depositPct + '% deposit ' + escape_(money_(d.deposit)) : '') +
-    (d.url ? ' · <a href="' + d.url + '">PDF in Drive</a>' : '') + (d.folder ? ' (filed to ' + escape_(d.folder) + ')' : '') + '</p>' +
+    (d.folder ? ' · filed to ' + (d.url && folderUrl_(d.url) ? '<a href="' + folderUrl_(d.url) + '">' + escape_(d.folder) + '</a>' : escape_(d.folder)) : '') + '</p>' +
     (d.note ? '<p><i>' + escape_(d.note) + '</i></p>' : '') + '<p>The PDF is attached so you can check it first.</p>';
   try {
     makeDraft_(d.to || '', subject, body, [d.blob], d.number + ' · ' + (d.client || d.title) + ' · ' + money_(d.amount), { subject: d.kind + ' ready', html: html, attach: true });
@@ -2646,7 +2658,7 @@ function jobFileNow_(name) {
   MailApp.sendEmail({
     to: reportEmail_(), subject: 'Job file: ' + j.name + ' (private)',
     htmlBody: '<p>The private job file for <b>' + escape_(j.name) + '</b> is attached, with its ' + (attach.length - 1) + ' document PDF(s). ' +
-      '<a href="' + file.getUrl() + '">Saved in the job folder</a>.</p><p>Private: hours and rates. Don\'t forward to the client.</p>',
+      '<a href="' + (folderUrl_(file) || file.getUrl()) + '">Saved in the job folder</a>.</p><p>Private: hours and rates. Don\'t forward to the client.</p>',
     attachments: attach
   });
   return fileName;
@@ -3040,7 +3052,7 @@ function sendTaxReminder_(period, save, test) {
       '<p>Net profit this period: <b>' + money_(x.n.net) + '</b> (income ' + money_(x.n.income) + ', minus materials, mileage and payment fees).<br>' +
       'Rough set-aside: <b>' + money_(x.est.total) + '</b>: federal ' + money_(x.est.se + x.est.fed) + ', New York ' + money_(x.est.state) + '.</p>' +
       '<p>This is an estimate from your Job Clock sheet, not tax advice. Check with your accountant before you pay.</p>' +
-      (x.file ? '<p><a href="' + x.file.getUrl() + '">PDF in Drive</a> (Lucky Catalog 8 \u203a Taxes \u203a ' + period.year + ')</p>' : '<p>Test only: nothing was saved.</p>'),
+      (x.file ? '<p>Saved in <a href="' + folderUrl_(x.file) + '">Lucky Catalog 8 \u203a Taxes \u203a ' + period.year + '</a>.</p>' : '<p>Test only: nothing was saved.</p>'),
     attachments: [x.blob]
   });
   return x;
@@ -3110,7 +3122,7 @@ function yearEndPdf_(year, save) {
     to: reportEmail_(),
     subject: (save ? '' : '(Test) ') + year + ' year-end packet' + (partial ? ' (so far)' : ''),
     htmlBody: '<p>Income received <b>' + m(n.income) + '</b> · materials ' + m(n.materials) + ' · ' + (Math.round(n.miles * 10) / 10) + ' business miles (' + m(n.mileage) + ') · net profit <b>' + m(n.net) + '</b>.</p>' +
-      '<p>One PDF for your accountant is attached.' + (file ? ' Saved in Lucky Catalog 8 \u203a Taxes \u203a ' + year + ': <a href="' + file.getUrl() + '">PDF in Drive</a>.' : ' Test only: nothing was saved.') + '</p>',
+      '<p>One PDF for your accountant is attached.' + (file ? ' Saved in <a href="' + folderUrl_(file) + '">Lucky Catalog 8 \u203a Taxes \u203a ' + year + '</a>.' : ' Test only: nothing was saved.') + '</p>',
     attachments: [blob]
   });
   return { file: file, blob: blob, n: n };
