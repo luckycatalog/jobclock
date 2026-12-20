@@ -305,6 +305,16 @@ function doPost(e) {
         result.already = paid.already;
       } catch (err) { result.problems = [String(err && err.message || err)]; }
     }
+    if (body.run === 'quotePaid' && body.quoteNumber) {
+      result.ran = 'quotePaid';
+      try {
+        var qp = payQuoteDeposit_(String(body.quoteNumber), String(body.method || ''));
+        result.made = qp.made;
+        result.problems = qp.problems;
+        result.already = qp.already;
+        result.job = qp.job;
+      } catch (err) { result.problems = [String(err && err.message || err)]; }
+    }
     if (body.run === 'quote' && body.quote) {
       result.ran = 'quote';
       try {
@@ -933,7 +943,11 @@ function openQuotes_() {
       .filter(function (d) { return d.type === 'quote' && d.number && !taken[d.number.toUpperCase()] && !/declin|lost|dead|cancel/i.test(d.notes); })
       .reverse()
       .slice(0, 20)
-      .map(function (d) { return { number: d.number, job: d.job || quoteTitle_(d.notes), client: d.client, amount: d.amount }; });
+      .map(function (d) {
+        var m = /(\d+)% deposit \$([\d,]+(?:\.\d+)?)/.exec(d.notes || '');
+        return { number: d.number, job: d.job || quoteTitle_(d.notes), client: d.client, amount: d.amount,
+          deposit: m ? Number(m[2].replace(/,/g, '')) || 0 : 0, depositPct: m ? Number(m[1]) : 0 };
+      });
   } catch (err) {
     return [];
   }
@@ -1021,6 +1035,47 @@ function quoteDeposit_(d, name, byNumber, docsSheet) {
   byNumber[number.toUpperCase()] = { number: number, type: 'invoice', job: name };
   var j = jobRow_(name);
   if (j && !String(j.r[J.deposit - 1] || '').trim()) j.jobs.getRange(j.row, J.deposit).setValue(number);
+}
+
+// Office > Mark paid on a quote that asked for a deposit: the client paid, so the quote becomes a job (folder,
+// client, price, Quote link, deposit record) and the deposit gets its receipt, client draft and review email.
+// a quote that is already a job just marks that job's deposit paid, so it never makes a second job.
+function payQuoteDeposit_(number, method) {
+  var key = String(number || '').trim().toUpperCase();
+  var d = documentRows_().filter(function (x) { return x.type === 'quote' && x.number && x.number.toUpperCase() === key; })[0];
+  if (!d) return { made: [], problems: ['no quote ' + number], already: '' };
+  if (!/(\d+)% deposit \$/.test(d.notes || '')) return { made: [], problems: [d.number + ' has no deposit; add it with + New job'], already: '' };
+  var jobs = ss_().getSheetByName(TAB.jobs);
+  var name = '';
+  if (jobs.getLastRow() > 1) {
+    jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues().forEach(function (r) {
+      if (!name && String(r[J.quote - 1]).toUpperCase().split(/[,\s]+/).indexOf(key) >= 0) name = String(r[J.job - 1]).trim();
+    });
+  }
+  if (!name) {
+    var lock = LockService.getScriptLock();
+    lock.waitLock(30000);
+    try {
+      var title = String(d.job || quoteTitle_(d.notes) || d.client || d.number).trim();
+      var taken = {};
+      jobNames_(jobs).forEach(function (n) { taken[n.toLowerCase()] = true; });
+      name = taken[title.toLowerCase()] ? title + ' (' + d.number + ')' : title;
+      addJobs_(jobs, [name]);
+      var j = jobRow_(name);
+      if (j) j.jobs.getRange(j.row, J.notes).setValue('from quote ' + d.number + ' (deposit paid on Jobo)');
+      ensureJobFolders_();
+      SpreadsheetApp.flush();
+      linkQuotes_([{ job: name, quote: d.number }]);
+      SpreadsheetApp.flush();
+      updateJobStats_();
+      refreshJobChoices_();
+    } finally {
+      lock.releaseLock();
+    }
+  }
+  var out = markPaid_(name, method);
+  out.job = name;
+  return out;
 }
 
 // a deposit record made from a quote ("LC8-Q1003-D"): its quote's number, else ''

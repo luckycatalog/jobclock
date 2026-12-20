@@ -26,7 +26,7 @@ import Mascot, { type Mood } from './Mascot';
 
 type Screen = 'jobs' | 'tasks' | 'timer' | 'keyboard' | 'confirm' | 'price' | 'archive' | 'office' | 'quotes' | 'board';
 type RowKind = Kind | 'new' | 'sync' | 'studio' | 'archive' | 'office';
-type Confirm = { action: 'delete' | 'done' | 'reopen' | 'archived' | 'paid' | 'close' | 'material' | 'receipt' | 'deposit' | 'quoteDeposit'; job: string; bill?: boolean; what?: string; amount?: number; client?: string };
+type Confirm = { action: 'delete' | 'done' | 'reopen' | 'archived' | 'paid' | 'close' | 'material' | 'receipt' | 'deposit' | 'quoteDeposit'; job: string; bill?: boolean; what?: string; amount?: number; client?: string; quote?: string };
 
 interface Job {
   name: string;
@@ -95,6 +95,9 @@ interface Quote {
   job: string;
   client: string;
   amount: number;
+  // the deposit the quote asked for (0 = none); paying it on Mark paid makes the job
+  deposit?: number;
+  depositPct?: number;
 }
 
 interface JobQuote {
@@ -122,7 +125,7 @@ interface PriceEdit {
   purpose: 'new' | 'set' | 'reopen' | 'quote' | 'material' | 'change' | 'miles';
 }
 
-type OfficeRun = 'report' | 'invoices' | 'job' | 'paid' | 'quote' | 'nudge' | 'change' | 'deposit';
+type OfficeRun = 'report' | 'invoices' | 'job' | 'paid' | 'quotePaid' | 'quote' | 'nudge' | 'change' | 'deposit';
 interface OfficeRequest {
   run: OfficeRun;
   job?: string;
@@ -131,6 +134,8 @@ interface OfficeRequest {
   quote?: { client: string; title: string; price: number; deposit?: number };
   change?: { title: string; price: number };
   percent?: number;
+  // quotePaid: the quote whose deposit came in
+  quoteNumber?: string;
 }
 // what picking a job in the list screen does
 type PickPurpose = 'archive' | 'invoice' | 'summary' | 'paid' | 'close' | 'overdue' | 'change' | 'deposit' | 'client';
@@ -138,6 +143,7 @@ interface PickItem {
   name: string;
   detail?: string;
   invoice?: string;
+  quote?: string;
 }
 type DraftFor = { mode: 'new'; quote: Quote | null } | { mode: 'rename'; job: string } | { mode: 'quoteClient' } | { mode: 'quoteItem'; client: string } | { mode: 'change'; job: string } | { mode: 'material'; job: string; bill: boolean };
 
@@ -194,8 +200,8 @@ function officeCheer(run: OfficeRun, reply: SheetReply): string {
   const made = reply.made?.[reply.made.length - 1];
   const problem = reply.problems?.[0] ?? '';
   if (run === 'job') return problem ? 'COULD NOT MAKE IT' : 'JOB FILE EMAILED!';
-  if (run === 'paid') {
-    if (made) return `PAID! ${made} EMAILED`;
+  if (run === 'paid' || run === 'quotePaid') {
+    if (made) return run === 'quotePaid' ? `JOB MADE! ${made} EMAILED` : `PAID! ${made} EMAILED`;
     if (reply.already) return 'ALREADY PAID';
     return /invoic/i.test(problem) ? 'INVOICE IT FIRST' : 'COULD NOT DO IT';
   }
@@ -407,7 +413,11 @@ export default function App() {
       : pickPurpose === 'overdue'
         ? overdue.map(o => ({ name: o.job || o.client || o.number, detail: `${o.days} DAYS`, invoice: o.number }))
         : pickPurpose === 'paid'
-          ? [...allJobs, ...archived].filter(a => (a.unpaid ?? 0) > 0).map(a => ({ name: a.name, detail: money(a.unpaid ?? 0) }))
+          ? [
+              ...[...allJobs, ...archived].filter(a => (a.unpaid ?? 0) > 0).map(a => ({ name: a.name, detail: money(a.unpaid ?? 0) })),
+              // quotes still waiting on their deposit: paying one makes the job too
+              ...quotes.filter(q => (q.deposit ?? 0) > 0 && !jobQuotes.some(j => j.quote === q.number)).map(q => ({ name: q.job || q.client || q.number, detail: 'QUOTE', quote: q.number })),
+            ]
           : pickPurpose === 'close'
             ? archived.map(a => ({ name: a.name, detail: (a.unpaid ?? 0) > 0 ? 'UNPAID' : a.invoiced ? 'PAID' : 'NO INVOICE' }))
             : pickPurpose === 'invoice'
@@ -539,6 +549,7 @@ export default function App() {
           method: run?.method,
           invoice: run?.invoice,
           quote: run?.quote,
+          quoteNumber: run?.quoteNumber,
           change: run?.change,
           percent: run?.percent,
         },
@@ -908,6 +919,7 @@ export default function App() {
         job: 'MAKING JOB FILE...',
         invoices: 'MAKING INVOICE...',
         paid: 'MAKING RECEIPT...',
+        quotePaid: 'MAKING JOB + RECEIPT...',
         quote: 'MAKING QUOTE...',
         nudge: 'WRITING REMINDER...',
         change: 'MAKING INVOICE...',
@@ -934,7 +946,8 @@ export default function App() {
         return;
       }
       if (c.action === 'paid') {
-        request({ run: 'paid', job: c.job, method: PAY_METHODS[choice] ?? '' });
+        if (c.quote) request({ run: 'quotePaid', quoteNumber: c.quote, method: PAY_METHODS[choice] ?? '' });
+        else request({ run: 'paid', job: c.job, method: PAY_METHODS[choice] ?? '' });
         return;
       }
       if (c.action === 'material') {
@@ -1128,6 +1141,11 @@ export default function App() {
           return;
         }
         setConfirm({ action: 'deposit', job: a.name });
+        setConfirmIndex(0);
+        setScreen('confirm');
+      } else if (purpose === 'paid' && a.quote) {
+        const q = ref.current.openQuotes.find(x => x.number === a.quote);
+        setConfirm({ action: 'paid', job: a.name, quote: a.quote, amount: q?.deposit ?? 0 });
         setConfirmIndex(0);
         setScreen('confirm');
       } else if (purpose === 'paid' || purpose === 'close') {
@@ -1562,6 +1580,8 @@ export default function App() {
                         ? 'ORIGINAL HOURS STAY SEPARATE. FREE TOUCH-UP, OR BILL THE EXTRA WORK?'
                         : confirm.action === 'archived'
                           ? `${priceOf(confirm.job) ? `${money(priceOf(confirm.job)!)} · ` : ''}${formatHours(archive.find(a => a.name === confirm.job)?.totalSeconds ?? 0).toUpperCase()} LOGGED. SUMMARY NOW, INVOICE WITHIN THE HOUR.`
+                          : confirm.action === 'paid' && confirm.quote
+                            ? `${confirm.quote} DEPOSIT · ${money(confirm.amount ?? 0)}. MAKES THE JOB, RECEIPT EMAILED TO YOU.`
                           : confirm.action === 'paid'
                             ? (() => {
                                 const owed = archivedJob(confirm.job) ?? allJobs.find(j => norm(j.name) === norm(confirm.job));
