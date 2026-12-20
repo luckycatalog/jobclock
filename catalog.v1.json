@@ -1,7 +1,7 @@
 {
   "$schema": "https://apps.bridgething.com/schemas/catalog/v1.json",
   "schema": "catalog.v1",
-  "updated_at": "2026-12-20T18:00:05.008Z",
+  "updated_at": "2026-12-20T20:02:51.491Z",
   "repo": {
     "name": "Layson Studio",
     "description": "Shop tools by Layson Studio.",
@@ -22,6 +22,20 @@
       "homepage": "https://github.com/luckycatalog/jobclock",
       "source": "https://github.com/luckycatalog/jobclock",
       "versions": [
+        {
+          "version": "0.10.0",
+          "released_at": "2026-12-20T20:02:51.469Z",
+          "download": {
+            "url": "https://luckycatalog.github.io/jobclock/r/01a28a63-ea9b-7aa1-8901-ad219c4153c6/0.10.0.zip",
+            "size": 115142,
+            "sha256": "f55a07c0523630756670539cfb1ae6f8f3642e4119627a002df7d12043b05cf3"
+          },
+          "permissions": [
+            "net.fetch"
+          ],
+          "min_libbridgething_version": "0.17.1",
+          "changelog": "- Office > Job board: money owed, overdue, open quotes and this week's hours (jobs and shop) at a glance.\n- New quote starts with your client list: pick a returning client, or + New client to type one.\n- In the sheet script: a Clients tab (filled from your jobs and documents, a client details form, and client replies to your documents). Jobs pick up a client's email and address from it, and quote drafts include the form link when details are missing.\n- Needs the matching sheet script."
+        },
         {
           "version": "0.9.4",
           "released_at": "2026-12-20T18:00:04.987Z",
