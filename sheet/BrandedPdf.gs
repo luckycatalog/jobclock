@@ -371,8 +371,14 @@ function lc8JobFilePdf_(jsPDF, assets, j, biz) {
   var eff = totalH ? price / totalH : null;
   var netEff = totalH ? (price - mat) / totalH : null;
   var vs = netEff !== null ? Math.round((netEff / baseHr - 1) * 100) : null;
-  var tiles = [['PRICE', k.money(price)], ['HOURS', hrs(totalH)], ['$/HR', eff !== null ? k.money(eff) : '\u2014'],
-    ['MATERIALS', k.money(mat)], ['$/HR AFTER MAT.', netEff !== null ? k.money(netEff) : '\u2014'], ['VS DAY RATE', vs !== null ? (vs >= 0 ? '+' : '') + vs + '%' : '\u2014']];
+  var trips = j.miles || [];
+  var miles = trips.reduce(function (a, r) { return a + (Number(r.miles) || 0); }, 0);
+  var dash = '\u2014';
+  // money, then time, then how it compares: profit is price minus materials; effective day rate = $/hr after materials x 8
+  var tiles = [['PRICE', k.money(price)], ['MATERIALS', k.money(mat)], ['PROFIT', k.money(price - mat)],
+    ['HOURS', hrs(totalH)], ['$/HR AFTER MAT.', netEff !== null ? k.money(netEff) : dash], ['EFFECTIVE DAY RATE', netEff !== null ? k.money(netEff * 8) : dash],
+    ['VS DAY RATE', vs !== null ? (vs >= 0 ? '+' : '') + vs + '%' : dash], ['$/HR BEFORE MAT.', eff !== null ? k.money(eff) : dash],
+    ['MILES', (Math.round(miles * 10) / 10) + ' mi']];
   y -= 0.55 * INCH;
   var tw = (R - L) / 3;
   tiles.forEach(function (t, i) {
@@ -385,9 +391,11 @@ function lc8JobFilePdf_(jsPDF, assets, j, biz) {
     k.font(BOLD, 17);
     k.draw(x + 14, ty - 0.45 * INCH, t[1]);
   });
-  y -= 2.05 * INCH;
+  y -= 3.0 * INCH;
   k.fill(k.GREY); k.font(REG, 8.5);
-  k.draw(L, y, 'Day rate baseline: ' + k.money(dayRate) + '/day = ' + k.money(baseHr) + '/hr (8-hour day). $/hr after materials = (price \u2212 materials) \u00f7 hours.');
+  k.draw(L, y, 'Day rate baseline: ' + k.money(dayRate) + '/day = ' + k.money(baseHr) + '/hr (8-hour day). Profit = price \u2212 materials.');
+  y -= 0.16 * INCH;
+  k.draw(L, y, '$/hr after materials = profit \u00f7 hours; effective day rate = that \u00d7 8. Price includes change orders.');
   if (j.notes) {
     y -= 0.3 * INCH;
     k.fill(k.INK);
@@ -508,6 +516,14 @@ function lc8JobFilePdf_(jsPDF, assets, j, biz) {
     trows.push(['__Total', '', hrs(totalH)]);
     table(['DATE', 'TASKS', 'HOURS'], trows, [1.7, 3.9, 1.4], ['l', 'l', 'r']);
   } else plain('No time logged.');
+
+  // trips logged on Jobo
+  if (trips.length) {
+    section('MILEAGE');
+    var mrows = trips.map(function (r) { return [k.niceDate(r.date), r.notes || '', (Math.round((Number(r.miles) || 0) * 10) / 10) + ' mi']; });
+    mrows.push(['__Total', '', (Math.round(miles * 10) / 10) + ' mi']);
+    table(['DATE', 'NOTES', 'MILES'], mrows, [1.7, 3.9, 1.4], ['l', 'l', 'r']);
+  }
 
   // receipt photos, one per page
   receipts.forEach(function (r, i) {
