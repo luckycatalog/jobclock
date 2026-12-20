@@ -1,5 +1,10 @@
 # Jobo
 
+## 0.9.1
+
+- Office > Mark paid now lists active jobs too, so a deposit (or change order) can be marked paid before the job is done. The deposit receipt says "Deposit paid" instead of "Paid in full".
+- Needs the matching sheet script.
+
 ## 0.9.0
 
 - Office > Change order: pick any job, type what changed, dial the price. The sheet makes a separate branded invoice for just that part, logs it and emails it to you. The job's $/hr and job file count it.

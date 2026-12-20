@@ -34,6 +34,8 @@ interface Job {
   price?: number;
   extraPrice?: number;
   reopened?: boolean;
+  // money still owed on its invoices (a deposit or change order on an active job)
+  unpaid?: number;
 }
 
 interface ArchivedJob {
@@ -370,7 +372,7 @@ export default function App() {
       : pickPurpose === 'overdue'
         ? overdue.map(o => ({ name: o.job || o.client || o.number, detail: `${o.days} DAYS`, invoice: o.number }))
         : pickPurpose === 'paid'
-          ? archived.filter(a => (a.unpaid ?? 0) > 0).map(a => ({ name: a.name, detail: money(a.unpaid ?? 0) }))
+          ? [...allJobs, ...archived].filter(a => (a.unpaid ?? 0) > 0).map(a => ({ name: a.name, detail: money(a.unpaid ?? 0) }))
           : pickPurpose === 'close'
             ? archived.map(a => ({ name: a.name, detail: (a.unpaid ?? 0) > 0 ? 'UNPAID' : a.invoiced ? 'PAID' : 'NO INVOICE' }))
             : pickPurpose === 'invoice'

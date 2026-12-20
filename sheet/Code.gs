@@ -319,6 +319,7 @@ function doPost(e) {
       } catch (err) { result.problems = [String(err && err.message || err)]; }
     }
     if (result.ran && result.ran !== 'report') {
+      result.jobs = activeJobs_();
       result.archive = archivedJobs_();
       result.quotes = openQuotes_();
     }
@@ -525,13 +526,15 @@ function activeJobs_() {
   var ss = ss_();
   var jobs = ss.getSheetByName(TAB.jobs);
   var totals = secondsByJob_();
+  var bills = billing_();
   var out = [];
   if (jobs && jobs.getLastRow() > 1) {
     jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues().forEach(function (r) {
       var name = String(r[J.job - 1]).trim();
       if (!name || name === SHOP) return;
       if (isFinished_(r[J.status - 1])) return;
-      out.push({ name: name, totalSeconds: totals[name] || 0, price: Number(r[J.price - 1]) || 0, extraPrice: String(r[J.billExtra - 1]) === 'Yes' ? Number(r[J.extraPrice - 1]) || 0 : 0, reopened: !!r[J.reopened - 1] });
+      out.push({ name: name, totalSeconds: totals[name] || 0, price: Number(r[J.price - 1]) || 0, extraPrice: String(r[J.billExtra - 1]) === 'Yes' ? Number(r[J.extraPrice - 1]) || 0 : 0, reopened: !!r[J.reopened - 1],
+        unpaid: (bills[name.toLowerCase()] || {}).unpaid || 0 });
     });
   }
   return out;
@@ -1724,7 +1727,7 @@ function billing_() {
     var b = out[key] = out[key] || { invoiced: 0, unpaid: 0, unpaidNumbers: [], invoices: [] };
     b.invoiced += d.amount;
     var isPaid = !!paid[d.number.toUpperCase()];
-    b.invoices.push({ number: d.number, amount: d.amount, date: d.date, link: d.link, job: d.job, client: d.client, paid: isPaid, receipt: paid[d.number.toUpperCase()] || '' });
+    b.invoices.push({ number: d.number, amount: d.amount, date: d.date, link: d.link, job: d.job, client: d.client, notes: d.notes, paid: isPaid, receipt: paid[d.number.toUpperCase()] || '' });
     if (!isPaid) { b.unpaid += d.amount; b.unpaidNumbers.push(d.number); }
   });
   return out;
@@ -1838,7 +1841,8 @@ function markPaid_(name, method) {
     var settings = settingsMap_();
     unpaid.forEach(function (inv) {
       var n = nextNumber_('Receipt prefix', 'Next receipt number', 'LC8-R', 1001);
-      var items = [{ description: 'Payment for invoice ' + inv.number + ': ' + j.name, amount: inv.amount }];
+      var what = isDeposit_(inv.notes) ? 'Deposit payment' : isChangeOrder_(inv.notes) ? 'Change order payment' : 'Payment';
+      var items = [{ description: what + ' for invoice ' + inv.number + ': ' + j.name, amount: inv.amount }];
       // Venmo payers cover Venmo's business fee, Zelle and the rest pay the invoice total
       if (/venmo/i.test(method || '') && inv.amount > 0) {
         var v = venmoFee_(settings);
@@ -1849,7 +1853,7 @@ function markPaid_(name, method) {
         type: 'receipt', number: n.number, date: date, job: j.name,
         client: { name: client, email: String(j.r[J.email - 1] || '').trim(), address: String(j.r[J.address - 1] || '').trim() },
         items: items,
-        paid_date: date, payment_method: method, invoice_ref: inv.number
+        paid_date: date, payment_method: method, invoice_ref: inv.number, paid_label: isDeposit_(inv.notes) ? 'Deposit paid' : ''
       };
       var fileName = date + ' ' + j.name + ' - Receipt ' + n.number + '.pdf';
       var blob = pdfBlob_(lc8DocPdf_(assets.jsPDF, assets, spec), fileName);
