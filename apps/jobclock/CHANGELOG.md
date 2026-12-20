@@ -1,5 +1,12 @@
 # Jobo
 
+## 0.7.0
+
+- + New job asks "From a quote?" when the sheet has open quotes (quotes in the Documents tab not yet tied to a job). Pick one and the keyboard starts with the quote's name (change it if you like) and the price dial starts at the quote's price. Pick No quote to type a name as before.
+- Rename job in a job's task list. Hours, receipts, documents and the job's Drive folder follow the new name, including time still waiting to send.
+- Long job names are never cut off: they shrink and wrap onto two lines in the lists and titles.
+- Needs the matching sheet script (Drive folder and Quote columns, folders made automatically).
+
 ## 0.6.5
 
 - The timer keeps counting up for the whole sitting. It still sends time to the sheet every hour behind the scenes, but the clock on screen no longer starts over.

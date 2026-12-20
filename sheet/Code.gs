@@ -6,6 +6,10 @@
  *   - keeps a receipt form for material receipts, with a yes/no for adding them to the invoice
  *   - Sunday 7pm: weekly report (Monday to Sunday) emailed to you and written to the Weekly tab
  *   - invoices on request (Jobo Office): drafts (Google Doc + PDF) for every job marked Done and not invoiced yet
+ *   - every job gets its own Drive folder in Jobs (hourly, and right away for jobs added on Jobo)
+ *   - quotes: Jobo offers open quotes (Documents tab) when adding a job; the Quote column links them,
+ *     and the quote's PDF moves into the job's folder. You can also type a quote number into the Quote column.
+ *   - renames: rename a job on Jobo or in the Job column; Log, Receipts, Documents and the folder follow
  *
  * Setup (once):
  *   1. In the sheet: Extensions > Apps Script. Paste this file over the sample code and save.
@@ -23,7 +27,7 @@
 
 var SYNC_KEY = 'change-me';
 
-var TAB = { jobs: 'Jobs', log: 'Log', receipts: 'Receipts', studio: 'Studio', weekly: 'Weekly', weeks: 'Weeks', settings: 'Settings' };
+var TAB = { jobs: 'Jobs', log: 'Log', receipts: 'Receipts', studio: 'Studio', weekly: 'Weekly', weeks: 'Weeks', settings: 'Settings', documents: 'Documents' };
 var SHOP = 'Shop';
 
 // Only needed if this script is not attached to the sheet (made outside Extensions > Apps Script):
@@ -39,9 +43,12 @@ function ss_() {
 
 // Jobs tab columns (1-based)
 var J = { job: 1, client: 2, email: 3, address: 4, price: 5, status: 6, completed: 7, hours: 8, materials: 9, rate: 10, invoice: 11, notes: 12,
-  reopened: 13, hoursBefore: 14, billExtra: 15, extraPrice: 16, extraInvoice: 17 };
+  reopened: 13, hoursBefore: 14, billExtra: 15, extraPrice: 16, extraInvoice: 17, folder: 18, quote: 19 };
 var JOB_HEADERS = ['Job', 'Client', 'Client email', 'Client address', 'Price', 'Status', 'Completed', 'Hours', 'Materials (in price)', 'Effective $/hr', 'Invoice', 'Notes',
-  'Reopened', 'Hours before reopen', 'Bill extra work?', 'Extra price', 'Extra invoice'];
+  'Reopened', 'Hours before reopen', 'Bill extra work?', 'Extra price', 'Extra invoice', 'Drive folder', 'Quote'];
+
+// Documents tab (written by the lc8-documents skill): every invoice, quote and payment receipt
+var D = { number: 1, type: 2, date: 3, job: 4, client: 5, amount: 6, related: 7, link: 8, notes: 9 };
 
 // Studio tab: clock in / clock out at the physical studio, separate from job time
 var STUDIO_HEADERS = ['Date', 'Clock in', 'Clock out', 'Hours', 'Auto clock-out', 'ID'];
@@ -182,7 +189,7 @@ function doGet(e) {
   if (p.token !== SYNC_KEY) return reply_({ ok: false, error: 'wrong sync key' });
   var names = activeJobs_().map(function (j) { return j.name; });
   names.push(SHOP);
-  return reply_({ ok: true, jobs: activeJobs_(), names: names });
+  return reply_({ ok: true, jobs: activeJobs_(), names: names, quotes: openQuotes_() });
 }
 
 function doPost(e) {
@@ -209,17 +216,20 @@ function doPost(e) {
       return reply_({ ok: true, saved: true });
     }
 
+    var renamed = renameJobs_(body.renameJobs || []);
     var added = addJobs_(jobs, body.newJobs || []);
+    if (added) ensureJobFolders_();
+    linkQuotes_(body.jobQuotes || []);
     var reopened = reopenJobs_(jobs, body.reopenJobs || []);
     var priced = setPrices_(jobs, body.prices || []);
     var received = logEntries_(log, body.entries || []);
     var studio = logStudio_(body.studio || []);
     var finished = markJobsDone_(jobs, body.doneJobs || []);
     var removed = deleteJobs_(jobs, log, body.deleteJobs || []);
-    if (received.length || added || finished || removed || reopened || priced) updateJobStats_();
-    if (added || finished || removed || reopened) refreshJobChoices_();
+    if (received.length || added || finished || removed || reopened || priced || renamed) updateJobStats_();
+    if (added || finished || removed || reopened || renamed) refreshJobChoices_();
 
-    var result = { ok: true, received: received, studio: studio, jobs: activeJobs_(), archive: archivedJobs_() };
+    var result = { ok: true, received: received, studio: studio, jobs: activeJobs_(), archive: archivedJobs_(), quotes: openQuotes_() };
     lock.releaseLock();
     lock = null;
     // office actions from Jobo run after the data above is in
@@ -241,7 +251,7 @@ function doPost(e) {
 function setPrices_(jobs, list) {
   if (!list.length || jobs.getLastRow() < 2) return 0;
   var want = {};
-  list.forEach(function (p) { if (p && p.job) want[String(p.job).trim().toLowerCase()] = Number(p.price) || 0; });
+  list.forEach(function (p) { if (p && p.job) want[currentName_(p.job).toLowerCase()] = Number(p.price) || 0; });
   var names = jobs.getRange(2, J.job, jobs.getLastRow() - 1, 1).getValues();
   var count = 0;
   names.forEach(function (r, i) {
@@ -256,7 +266,7 @@ function setPrices_(jobs, list) {
 function reopenJobs_(jobs, list) {
   if (!list.length || jobs.getLastRow() < 2) return 0;
   var want = {};
-  list.forEach(function (x) { if (x && x.job) want[String(x.job).trim().toLowerCase()] = x; });
+  list.forEach(function (x) { if (x && x.job) want[currentName_(x.job).toLowerCase()] = x; });
   var n = jobs.getLastRow() - 1;
   var data = jobs.getRange(2, 1, n, JOB_HEADERS.length).getValues();
   var secs = secondsByJob_();
@@ -320,7 +330,7 @@ function logStudio_(list) {
 // a receipt from the Siri shortcut (or anything else that posts one). the photo is optional.
 function addReceipt_(b) {
   var amount = Number(String(b.amount || '').replace(/[^0-9.]/g, '')) || 0;
-  var job = String(b.job || SHOP).trim();
+  var job = currentName_(b.job || SHOP);
   var bill = /^(y|yes|true|1)$/i.test(String(b.bill || '').trim()) ? 'Yes' : 'No';
   var photoUrl = '', fileId = '';
   if (b.photo) {
@@ -343,6 +353,7 @@ function addJobs_(jobs, names) {
     var name = String(raw || '').trim();
     if (!name || name === SHOP || existing[name.toLowerCase()]) return;
     existing[name.toLowerCase()] = true;
+    forgetRename_(name);
     var row = new Array(JOB_HEADERS.length).fill('');
     row[J.job - 1] = name;
     row[J.status - 1] = 'Active';
@@ -357,7 +368,7 @@ function addJobs_(jobs, names) {
 function markJobsDone_(jobs, names) {
   if (!names.length || jobs.getLastRow() < 2) return 0;
   var want = {};
-  names.forEach(function (n) { want[String(n).trim().toLowerCase()] = true; });
+  names.forEach(function (n) { want[currentName_(n).toLowerCase()] = true; });
   var n = jobs.getLastRow() - 1;
   var data = jobs.getRange(2, 1, n, JOB_HEADERS.length).getValues();
   var count = 0;
@@ -374,7 +385,7 @@ function markJobsDone_(jobs, names) {
 function deleteJobs_(jobs, log, names) {
   if (!names.length) return 0;
   var gone = {};
-  names.forEach(function (n) { gone[String(n).trim().toLowerCase()] = true; });
+  names.forEach(function (n) { gone[currentName_(n).toLowerCase()] = true; });
   var hit = function (v) { return gone[String(v).trim().toLowerCase()] === true; };
   var count = 0;
   for (var r = jobs.getLastRow(); r >= 2; r--) {
@@ -412,7 +423,7 @@ function logEntries_(log, entries) {
     seen[en.id] = true;
     rows.push([
       parseDay_(en.date),
-      en.job,
+      currentName_(en.job),
       en.task,
       Math.round((en.seconds / 3600) * 100) / 100,
       en.seconds,
@@ -508,7 +519,23 @@ function updateJobStats_() {
 // marking a job Done stamps its completion date; switching back clears it.
 function onEdit(e) {
   var sheet = e.range.getSheet();
-  if (sheet.getName() !== TAB.jobs || e.range.getColumn() !== J.status || e.range.getRow() < 2) return;
+  if (sheet.getName() !== TAB.jobs || e.range.getRow() < 2 || e.range.getNumRows() > 1 || e.range.getNumColumns() > 1) return;
+  // renaming a job in the sheet carries its hours, receipts, documents and Drive folder over
+  if (e.range.getColumn() === J.job) {
+    var from = String(e.oldValue || '').trim(), to = String(e.value || '').trim();
+    if (from && to && from !== to) {
+      var lock = LockService.getScriptLock();
+      lock.waitLock(20000);
+      try { carryRename_(from, to); updateJobStats_(); refreshJobChoices_(); } finally { lock.releaseLock(); }
+    }
+    return;
+  }
+  // a quote number typed into the Quote column is linked right away
+  if (e.range.getColumn() === J.quote) {
+    if (String(e.value || '').trim()) { ensureJobFolders_(); fileLinkedQuotes_(); }
+    return;
+  }
+  if (e.range.getColumn() !== J.status) return;
   var completed = sheet.getRange(e.range.getRow(), J.completed);
   if (String(e.value).toLowerCase() === 'done') {
     if (!completed.getValue()) completed.setValue(new Date());
@@ -520,6 +547,217 @@ function onEdit(e) {
 function hourly() {
   updateJobStats_();
   refreshJobChoices_();
+  ensureJobFolders_();
+  fileLinkedQuotes_();
+}
+
+// ---------- quotes, Drive folders and renames ----------
+
+// the Jobs folder in Drive (Settings > "Jobs folder (Drive)"), or Lucky Catalog 8 > Jobs
+function jobsFolder_() {
+  var link = String(getSetting_('Jobs folder (Drive)') || '');
+  var m = /folders\/([-\w]{20,})/.exec(link) || /^([-\w]{20,})$/.exec(link.trim());
+  if (m) {
+    try { return DriveApp.getFolderById(m[1]); } catch (err) {}
+  }
+  return child_(child_(DriveApp.getRootFolder(), String(getSetting_('Business name') || 'Lucky Catalog 8')), 'Jobs');
+}
+
+function idFromUrl_(url) {
+  var m = /\/d\/([-\w]{20,})/.exec(url) || /[?&]id=([-\w]{20,})/.exec(url) || /folders\/([-\w]{20,})/.exec(url) || /^([-\w]{20,})$/.exec(String(url).trim());
+  return m ? m[1] : '';
+}
+
+// every job gets its own folder in Jobs the first time the script sees it (a folder that
+// already has the job's name is reused). nothing is ever moved out or trashed here.
+function ensureJobFolders_() {
+  var jobs = ss_().getSheetByName(TAB.jobs);
+  if (!jobs || jobs.getLastRow() < 2) return 0;
+  var n = jobs.getLastRow() - 1;
+  var names = jobs.getRange(2, J.job, n, 1).getValues();
+  var links = jobs.getRange(2, J.folder, n, 1).getValues();
+  var parent = null, made = 0;
+  names.forEach(function (r, i) {
+    var name = String(r[0]).trim();
+    if (!name || name === SHOP || String(links[i][0]).trim()) return;
+    if (!parent) parent = jobsFolder_();
+    jobs.getRange(i + 2, J.folder).setValue(child_(parent, name).getUrl());
+    made++;
+  });
+  return made;
+}
+
+function documentRows_() {
+  var sheet = ss_().getSheetByName(TAB.documents);
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  return sheet.getRange(2, 1, sheet.getLastRow() - 1, 9).getValues().map(function (r, i) {
+    return { row: i + 2, number: String(r[D.number - 1]).trim(), type: String(r[D.type - 1]).trim().toLowerCase(), date: r[D.date - 1], job: String(r[D.job - 1]).trim(),
+      client: String(r[D.client - 1]).trim(), amount: Number(String(r[D.amount - 1]).replace(/[^0-9.]/g, '')) || 0, link: String(r[D.link - 1]).trim(), notes: String(r[D.notes - 1]) };
+  });
+}
+
+function linkedQuotes_() {
+  var jobs = ss_().getSheetByName(TAB.jobs);
+  var out = {};
+  if (!jobs || jobs.getLastRow() < 2) return out;
+  jobs.getRange(2, J.quote, jobs.getLastRow() - 1, 1).getValues().forEach(function (r) {
+    String(r[0]).split(/[,\s]+/).forEach(function (q) { if (q) out[q.toUpperCase()] = true; });
+  });
+  return out;
+}
+
+// quotes not tied to a job yet, newest first, for Jobo's new-job screen.
+// a quote whose Notes say declined, lost or dead is left out.
+function openQuotes_() {
+  try {
+    var taken = linkedQuotes_();
+    return documentRows_()
+      .filter(function (d) { return d.type === 'quote' && d.number && !taken[d.number.toUpperCase()] && !/declin|lost|dead|cancel/i.test(d.notes); })
+      .reverse()
+      .slice(0, 20)
+      .map(function (d) { return { number: d.number, job: d.job, client: d.client, amount: d.amount }; });
+  } catch (err) {
+    return [];
+  }
+}
+
+// Jobo says "this new job came from quote LC8-Q1004": fill the Quote column, and the
+// client and price if they are still empty. the quote's file is moved into the job's folder by fileLinkedQuotes_.
+function linkQuotes_(list) {
+  if (!list.length) return 0;
+  var jobs = ss_().getSheetByName(TAB.jobs);
+  if (!jobs || jobs.getLastRow() < 2) return 0;
+  var docs = {};
+  documentRows_().forEach(function (d) { if (d.type === 'quote') docs[d.number.toUpperCase()] = d; });
+  var data = jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues();
+  var count = 0;
+  list.forEach(function (x) {
+    if (!x || !x.job || !x.quote) return;
+    var name = currentName_(x.job).toLowerCase();
+    var q = docs[String(x.quote).trim().toUpperCase()];
+    data.forEach(function (r, i) {
+      if (String(r[J.job - 1]).trim().toLowerCase() !== name) return;
+      var row = i + 2;
+      var have = String(r[J.quote - 1]).trim();
+      var number = q ? q.number : String(x.quote).trim();
+      if (have.toUpperCase().indexOf(number.toUpperCase()) < 0) jobs.getRange(row, J.quote).setValue(have ? have + ', ' + number : number);
+      if (q && !String(r[J.client - 1]).trim() && q.client) jobs.getRange(row, J.client).setValue(q.client);
+      if (q && !(Number(r[J.price - 1]) > 0) && q.amount > 0) jobs.getRange(row, J.price).setValue(q.amount);
+      count++;
+    });
+  });
+  if (count) fileLinkedQuotes_();
+  return count;
+}
+
+// for every job with a Quote: the quote's row in Documents gets the job's name, and its PDF
+// moves from Quotes into the job's folder. safe to run again; it only acts on what is out of place.
+function fileLinkedQuotes_() {
+  var ss = ss_();
+  var jobs = ss.getSheetByName(TAB.jobs);
+  var docsSheet = ss.getSheetByName(TAB.documents);
+  if (!jobs || !docsSheet || jobs.getLastRow() < 2) return 0;
+  var byNumber = {};
+  documentRows_().forEach(function (d) { if (d.number) byNumber[d.number.toUpperCase()] = d; });
+  var moved = 0;
+  jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues().forEach(function (r) {
+    var name = String(r[J.job - 1]).trim();
+    var folderId = idFromUrl_(String(r[J.folder - 1]));
+    if (!name) return;
+    String(r[J.quote - 1]).split(/[,\s]+/).forEach(function (num) {
+      var d = byNumber[num.toUpperCase()];
+      if (!d) return;
+      if (d.job !== name) {
+        docsSheet.getRange(d.row, D.job).setValue(name);
+        if (d.job) docsSheet.getRange(d.row, D.notes).setValue((d.notes ? d.notes + ' | ' : '') + 'quoted as ' + d.job);
+        d.job = name;
+      }
+      var fileId = idFromUrl_(d.link);
+      if (!folderId || !fileId) return;
+      try {
+        var file = DriveApp.getFileById(fileId);
+        var parents = file.getParents();
+        var inside = false;
+        while (parents.hasNext()) if (parents.next().getId() === folderId) inside = true;
+        if (!inside) { file.moveTo(DriveApp.getFolderById(folderId)); moved++; }
+      } catch (err) {
+        // a file the script can't reach stays where it is; the link in Documents still works
+      }
+    });
+  });
+  return moved;
+}
+
+// Jobo (or the sheet) renamed jobs. old names are remembered so time still queued on Jobo
+// under the old name lands on the new one.
+function renameJobs_(list) {
+  var count = 0;
+  list.forEach(function (x) {
+    if (x && x.from && x.to && carryRename_(String(x.from).trim(), String(x.to).trim(), true)) count++;
+  });
+  return count;
+}
+
+function renames_() {
+  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('renames') || '{}'); } catch (err) { return {}; }
+}
+
+// a brand-new job that reuses an old name is its own job, not the renamed one
+function forgetRename_(name) {
+  var map = renames_();
+  if (!map[String(name).trim().toLowerCase()]) return;
+  delete map[String(name).trim().toLowerCase()];
+  PropertiesService.getScriptProperties().setProperty('renames', JSON.stringify(map));
+}
+
+// the job's name today, following renames (A -> B -> C)
+function currentName_(name) {
+  var n = String(name || '').trim();
+  var map = renames_();
+  for (var i = 0; i < 10 && map[n.toLowerCase()]; i++) n = map[n.toLowerCase()];
+  return n;
+}
+
+// moves everything keyed by the old name to the new one: the Jobs row (unless the sheet already
+// did that), Log, Receipts, Documents, and the Drive folder's name. a name already in use is refused.
+function carryRename_(from, to, renameRow) {
+  if (!from || !to || from === to || to === SHOP || from === SHOP) return false;
+  var ss = ss_();
+  var jobs = ss.getSheetByName(TAB.jobs);
+  var lower = from.toLowerCase();
+  var target = to.toLowerCase();
+  var names = jobNames_(jobs).map(function (n) { return n.toLowerCase(); });
+  if (renameRow) {
+    if (names.indexOf(target) >= 0 && target !== lower) return false;
+    var idx = names.indexOf(lower);
+    if (idx < 0) return false;
+  }
+  var data = jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues();
+  data.forEach(function (r, i) {
+    var name = String(r[J.job - 1]).trim();
+    if (renameRow && name.toLowerCase() === lower) jobs.getRange(i + 2, J.job).setValue(to);
+    if (name.toLowerCase() === lower || name.toLowerCase() === target) {
+      var fid = idFromUrl_(String(r[J.folder - 1]));
+      if (fid) { try { var f = DriveApp.getFolderById(fid); if (f.getName() === from) f.setName(to); } catch (err) {} }
+    }
+  });
+  var swap = function (tab, col) {
+    var sh = ss.getSheetByName(tab);
+    if (!sh || sh.getLastRow() < 2) return;
+    var range = sh.getRange(2, col, sh.getLastRow() - 1, 1);
+    var vals = range.getValues();
+    var hit = false;
+    vals.forEach(function (v) { if (String(v[0]).trim().toLowerCase() === lower) { v[0] = to; hit = true; } });
+    if (hit) range.setValues(vals);
+  };
+  swap(TAB.log, 2);
+  swap(TAB.receipts, R.job);
+  swap(TAB.documents, D.job);
+  var map = renames_();
+  map[lower] = to;
+  delete map[target];
+  PropertiesService.getScriptProperties().setProperty('renames', JSON.stringify(map));
+  return true;
 }
 
 // ---------- receipts ----------
@@ -568,7 +806,7 @@ function onReceipt(e) {
   var sheet = ss_().getSheetByName(TAB.receipts);
   sheet.appendRow([
     new Date(),
-    first(Q.job),
+    currentName_(first(Q.job)),
     first(Q.vendor),
     Number(first(Q.amount)) || 0,
     first(Q.bill) || 'No',
