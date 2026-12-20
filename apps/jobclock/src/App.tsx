@@ -26,7 +26,7 @@ import Mascot, { type Mood } from './Mascot';
 
 type Screen = 'jobs' | 'tasks' | 'timer' | 'keyboard' | 'confirm' | 'price' | 'archive' | 'office' | 'quotes';
 type RowKind = Kind | 'new' | 'sync' | 'studio' | 'archive' | 'office';
-type Confirm = { action: 'delete' | 'done' | 'reopen' | 'archived' | 'paid' | 'close' | 'material' | 'deposit'; job: string };
+type Confirm = { action: 'delete' | 'done' | 'reopen' | 'archived' | 'paid' | 'close' | 'material' | 'receipt' | 'deposit'; job: string; bill?: boolean; what?: string };
 
 interface Job {
   name: string;
@@ -64,6 +64,9 @@ interface Material {
   job: string;
   amount: number;
   bill: boolean;
+  what?: string;
+  // 'pending' = a photo or PDF is coming by Siri or email; 'none' = no receipt, the log entry stands in
+  receipt?: 'pending' | 'none';
 }
 
 // a trip logged on Jobo, waiting to reach the Mileage tab
@@ -135,7 +138,7 @@ interface PickItem {
   detail?: string;
   invoice?: string;
 }
-type DraftFor = { mode: 'new'; quote: Quote | null } | { mode: 'rename'; job: string } | { mode: 'quoteClient' } | { mode: 'quoteItem'; client: string } | { mode: 'change'; job: string };
+type DraftFor = { mode: 'new'; quote: Quote | null } | { mode: 'rename'; job: string } | { mode: 'quoteClient' } | { mode: 'quoteItem'; client: string } | { mode: 'change'; job: string } | { mode: 'material'; job: string; bill: boolean };
 
 interface Active {
   job: string;
@@ -245,6 +248,7 @@ const CONFIRM_OPTIONS: Record<Confirm['action'], string[]> = {
   paid: PAY_METHODS,
   close: ['Keep it', 'Close job'],
   material: ['In the price', 'Add to invoice'],
+  receipt: ['Will send it', 'No receipt'],
   deposit: DEPOSIT_PERCENTS.map(p => `${p}% deposit`),
 };
 const PICK_TITLE: Record<PickPurpose, string> = {
@@ -889,9 +893,15 @@ export default function App() {
         return;
       }
       if (c.action === 'material') {
+        // next: what was it (for the tax record), then receipt or not
+        openKeyboard('', { mode: 'material', job: c.job, bill: choice === 1 });
+        return;
+      }
+      if (c.action === 'receipt') {
         const amount = ref.current.materialAmount;
-        saveMaterials([...ref.current.materials, { id: newId(), job: c.job, amount, bill: choice === 1 }]);
-        say(choice === 1 ? `${money(amount)} ON THE INVOICE` : `${money(amount)} MATERIAL LOGGED`);
+        const receipt = choice === 0 ? 'pending' : 'none';
+        saveMaterials([...ref.current.materials, { id: newId(), job: c.job, amount, bill: !!c.bill, what: c.what ?? '', receipt }]);
+        say(receipt === 'pending' ? `${money(amount)} LOGGED. SEND THE RECEIPT` : `${money(amount)} LOGGED, NO RECEIPT`);
         setConfirm(null);
         setScreen('tasks');
         void sync();
@@ -968,7 +978,7 @@ export default function App() {
       setScreen('jobs');
       void sync();
     },
-    [finalize, openPrice, persistList, request, saveMaterials, saveQueue, saveReopens, say, sync],
+    [finalize, openKeyboard, openPrice, persistList, request, saveMaterials, saveQueue, saveReopens, say, sync],
   );
 
   // knob press on the price dial
@@ -1150,6 +1160,16 @@ export default function App() {
   const saveDraft = useCallback(() => {
     const name = ref.current.draft.trim().replace(/\s+/g, ' ');
     const purpose = ref.current.draftFor;
+    if (purpose.mode === 'material') {
+      if (!name) {
+        setDraftError('Type what you bought');
+        return;
+      }
+      setConfirm({ action: 'receipt', job: purpose.job, bill: purpose.bill, what: name });
+      setConfirmIndex(0);
+      setScreen('confirm');
+      return;
+    }
     if (purpose.mode === 'change') {
       if (!name) {
         setDraftError('Type what changed');
@@ -1206,7 +1226,7 @@ export default function App() {
 
   const cancelDraft = useCallback(() => {
     const mode = ref.current.draftFor.mode;
-    setScreen(mode === 'rename' ? 'tasks' : mode === 'quoteClient' || mode === 'quoteItem' ? 'office' : mode === 'change' ? 'archive' : 'jobs');
+    setScreen(mode === 'rename' || mode === 'material' ? 'tasks' : mode === 'quoteClient' || mode === 'quoteItem' ? 'office' : mode === 'change' ? 'archive' : 'jobs');
   }, []);
 
   useEffect(() => {
@@ -1276,6 +1296,8 @@ export default function App() {
                 ? 'ALL WRAPPED UP?'
                 : confirm?.action === 'material'
                   ? 'BILL IT TOO?'
+                  : confirm?.action === 'receipt'
+                    ? 'GOT A RECEIPT?'
                   : confirm?.action === 'deposit'
                     ? 'HOW MUCH UP FRONT?'
                   : 'ALL DONE?';
@@ -1289,6 +1311,7 @@ export default function App() {
   else if (screen === 'keyboard' && draftFor.mode === 'quoteClient') line = 'QUOTE FOR WHO?';
   else if (screen === 'keyboard' && draftFor.mode === 'quoteItem') line = 'QUOTE FOR WHAT?';
   else if (screen === 'keyboard' && draftFor.mode === 'change') line = 'WHAT CHANGED?';
+  else if (screen === 'keyboard' && draftFor.mode === 'material') line = 'WHAT DID YOU BUY?';
   const graceLeft = pending ? Math.max(0, Math.ceil((GRACE_MS - (now - pending.leftAt)) / 1000)) : 0;
   const graceShown = !!pending && (screen === 'tasks' || screen === 'jobs');
   if (graceShown && !cheering) line = 'PICK IT AGAIN TO RESUME';
@@ -1338,7 +1361,7 @@ export default function App() {
           <div className="flex flex-1 flex-col px-4 pb-2 pt-2">
             <Keyboard
               placeholder={
-                draftFor.mode === 'rename' ? 'NEW NAME' : draftFor.mode === 'quoteClient' ? 'CLIENT NAME' : draftFor.mode === 'quoteItem' ? 'WHAT IT IS' : draftFor.mode === 'change' ? 'WHAT CHANGED' : 'NEW JOB NAME'
+                draftFor.mode === 'rename' ? 'NEW NAME' : draftFor.mode === 'quoteClient' ? 'CLIENT NAME' : draftFor.mode === 'quoteItem' ? 'WHAT IT IS' : draftFor.mode === 'change' ? 'WHAT CHANGED' : draftFor.mode === 'material' ? 'WHAT YOU BOUGHT' : 'NEW JOB NAME'
               }
               value={draft}
               onChange={update => {
@@ -1451,7 +1474,7 @@ export default function App() {
                               ? 'Mark paid'
                               : confirm.action === 'close'
                                 ? 'Close job?'
-                                : confirm.action === 'material'
+                                : confirm.action === 'material' || confirm.action === 'receipt'
                                   ? `Material ${money(materialAmount)}`
                                   : confirm.action === 'deposit'
                                     ? 'Deposit'
@@ -1472,6 +1495,8 @@ export default function App() {
                               ? `${(archivedJob(confirm.job)?.unpaid ?? 0) > 0 ? `STILL UNPAID: ${money(archivedJob(confirm.job)?.unpaid ?? 0)}. ` : ''}LEAVES JOBO. A FINAL JOB FILE IS SAVED IN ITS FOLDER, WHICH MOVES TO JOBS › CLOSED.`
                               : confirm.action === 'material'
                                 ? 'ALREADY IN THE JOB PRICE, OR ADD IT TO THE INVOICE?'
+                                : confirm.action === 'receipt'
+                                  ? 'SEND THE PHOTO OR PDF BY SIRI OR EMAIL, SAME JOB AND AMOUNT. NO RECEIPT? THIS LOG IS THE RECORD.'
                                 : confirm.action === 'deposit'
                                   ? `PRICE ${money(priceOf(confirm.job) ?? archivedJob(confirm.job)?.price ?? 0)}. THE FINAL INVOICE SUBTRACTS IT.`
                                 : 'MOVES TO THE ARCHIVE. HOURS STAY. YOU CAN REOPEN IT ANYTIME.'}
@@ -1480,7 +1505,7 @@ export default function App() {
                     size={confirm.action === 'paid' ? 3 : 5}
                     items={CONFIRM_OPTIONS[confirm.action].map((label, i) => ({
                       label,
-                      tone: confirm.action === 'paid' || confirm.action === 'material' ? 'accent' : i === 0 ? 'normal' : confirm.action === 'delete' ? 'danger' : 'accent',
+                      tone: confirm.action === 'paid' || confirm.action === 'material' || confirm.action === 'receipt' ? 'accent' : i === 0 ? 'normal' : confirm.action === 'delete' ? 'danger' : 'accent',
                     }))}
                     index={confirmIndex}
                     onPick={i => {

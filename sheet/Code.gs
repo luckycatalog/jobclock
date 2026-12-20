@@ -4,6 +4,7 @@
  * What it does:
  *   - receives time logged on the Car Thing (and jobs you add there) into the Log and Jobs tabs
  *   - keeps a receipt form for material receipts, with a yes/no for adding them to the invoice
+ *   - material receipts by Siri shortcut, Jobo (Add material) or forwarded email (you+receipts@): photo, PDF or the email itself, or "No receipt"
  *   - Sunday 7pm: weekly report (Monday to Sunday) emailed to you and written to the Weekly tab
  *   - Jobo Office > Invoice a job: makes the branded invoice PDF (BrandedPdf.gs), files and logs it, makes a Gmail draft to the client (never sent) and emails you the PDF with a link to the draft; quotes, receipts, change orders and deposits do the same
  *   - every job gets its own Drive folder in Jobs (hourly, and right away for jobs added on Jobo)
@@ -69,8 +70,10 @@ var D = { number: 1, type: 2, date: 3, job: 4, client: 5, amount: 6, related: 7,
 var STUDIO_HEADERS = ['Date', 'Clock in', 'Clock out', 'Hours', 'Auto clock-out', 'ID'];
 
 // Receipts tab columns (1-based)
-var R = { date: 1, job: 2, vendor: 3, amount: 4, bill: 5, photo: 6, fileId: 7, notes: 8 };
-var RECEIPT_HEADERS = ['Date', 'Job', 'Vendor', 'Amount', 'Add to invoice?', 'Photo', 'File ID', 'Notes'];
+// Photo = link to the receipt file (photo, PDF or saved email). Receipt = Photo / PDF / Email / No receipt / Pending
+var R = { date: 1, job: 2, vendor: 3, amount: 4, bill: 5, photo: 6, fileId: 7, notes: 8, what: 9, receipt: 10 };
+var RECEIPT_HEADERS = ['Date', 'Job', 'Vendor', 'Amount', 'Add to invoice?', 'Photo', 'File ID', 'Notes', 'What was bought', 'Receipt'];
+var NO_RECEIPT = 'No receipt', PENDING_RECEIPT = 'Pending';
 
 var WEEKS_HEADERS = ['Week starting', 'Total hours', 'Job hours', 'Shop hours', 'Materials spent', 'Jobs completed', 'Completed job revenue', 'Studio hours'];
 
@@ -156,6 +159,7 @@ function ensureHeaders_() {
   };
   fix(TAB.jobs, JOB_HEADERS);
   fix(TAB.weeks, WEEKS_HEADERS);
+  fix(TAB.receipts, RECEIPT_HEADERS);
   if (!ss.getSheetByName(TAB.studio)) tab_(TAB.studio, STUDIO_HEADERS);
   if (!ss.getSheetByName(TAB.mileage)) tab_(TAB.mileage, MILEAGE_HEADERS).getRange('A2:A').setNumberFormat('yyyy-mm-dd');
 }
@@ -239,9 +243,9 @@ function doPost(e) {
 
     ensureHeaders_();
     if (body.action === 'receipt') {
-      addReceipt_(body);
+      var r = addReceipt_(body);
       updateJobStats_();
-      return reply_({ ok: true, saved: true });
+      return reply_({ ok: true, saved: true, message: r.message });
     }
 
     var renamed = renameJobs_(body.renameJobs || []);
@@ -413,22 +417,215 @@ function logStudio_(list) {
   return got;
 }
 
-// a receipt from the Siri shortcut (or anything else that posts one). the photo is optional.
+// a receipt from the Siri shortcut, Jobo or a forwarded email.
+// b: { job, vendor, amount, bill, what, notes, file|photo (base64), fileType|photoType, receipt: 'none'|'pending' }
+// the file goes in the job's own Drive folder (Jobs tab "Drive folder" column) > Receipts,
+// or Lucky Catalog 8 > Receipts when the job has no folder yet. A file for a job + amount that Jobo logged
+// as "receipt coming" fills in that row instead of adding a second one. No file = logged as "No receipt".
 function addReceipt_(b) {
-  var amount = Number(String(b.amount || '').replace(/[^0-9.]/g, '')) || 0;
-  var job = currentName_(b.job || SHOP);
+  var amount = Math.round((Number(String(b.amount || '').replace(/[^0-9.]/g, '')) || 0) * 100) / 100;
+  var job = b.noJob ? '' : currentName_(b.job || SHOP);
   var bill = /^(y|yes|true|1)$/i.test(String(b.bill || '').trim()) ? 'Yes' : 'No';
-  var photoUrl = '', fileId = '';
-  if (b.photo) {
-    var biz = String(getSetting_('Business name') || 'Lucky Catalog 8');
-    var folder = child_(child_(DriveApp.getRootFolder(), biz), 'Receipts');
+  var vendor = String(b.vendor || '').trim();
+  var what = String(b.what || '').trim();
+  var notes = String(b.notes || '').trim();
+  if (/^(no|none|nothing|no notes?|skip)\.?$/i.test(notes)) notes = '';
+  var file = null, kind = '';
+  if (b.blob) {
+    file = child_(receiptParent_(job), 'Receipts').createFile(b.blob);
+    kind = b.kind || receiptKind_(b.blob.getContentType());
+  } else if (b.file || b.photo) {
+    var data = String(b.file || b.photo).replace(/^data:([^;,]+)[^,]*,/, '').replace(/\s/g, '');
+    var bytes = Utilities.base64Decode(data);
+    var type = String(b.fileType || b.photoType || '') || sniffType_(bytes);
     var stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HHmm');
-    var blob = Utilities.newBlob(Utilities.base64Decode(String(b.photo).replace(/^data:[^,]+,/, '')), b.photoType || 'image/jpeg', stamp + ' ' + job + '.jpg');
-    var file = folder.createFile(blob);
-    photoUrl = file.getUrl();
-    fileId = file.getId();
+    var ext = type === 'application/pdf' ? '.pdf' : type === 'image/png' ? '.png' : type === 'image/heic' ? '.heic' : '.jpg';
+    var blob = Utilities.newBlob(bytes, type, stamp + ' ' + job + (vendor ? ' ' + vendor : '') + ext);
+    file = child_(receiptParent_(job), 'Receipts').createFile(blob);
+    kind = receiptKind_(type);
   }
-  ss_().getSheetByName(TAB.receipts).appendRow([new Date(), job, String(b.vendor || ''), amount, bill, photoUrl, fileId, String(b.notes || '')]);
+  var receipt = file ? kind : String(b.receipt || '') === 'pending' ? PENDING_RECEIPT : NO_RECEIPT;
+  var sheet = ss_().getSheetByName(TAB.receipts);
+  var money = '$' + amount.toFixed(2);
+
+  if (file) {
+    var row = pendingReceiptRow_(sheet, job, amount);
+    if (row) {
+      var have = sheet.getRange(row, 1, 1, RECEIPT_HEADERS.length).getValues()[0];
+      sheet.getRange(row, R.photo, 1, 2).setValues([[file.getUrl(), file.getId()]]);
+      sheet.getRange(row, R.receipt).setValue(kind);
+      if (!String(have[R.vendor - 1]).trim() && vendor) sheet.getRange(row, R.vendor).setValue(vendor);
+      if (!String(have[R.what - 1]).trim() && what) sheet.getRange(row, R.what).setValue(what);
+      if (notes) sheet.getRange(row, R.notes).setValue([String(have[R.notes - 1]).trim(), notes].filter(String).join(' · '));
+      return { message: 'Receipt added to the ' + money + ' for ' + job + ' you logged on Jobo.', row: row };
+    }
+  }
+  sheet.appendRow([new Date(), job, vendor, amount, bill, file ? file.getUrl() : '', file ? file.getId() : '', notes, what, receipt]);
+  var message = 'Saved ' + money + (vendor ? ' at ' + vendor : '') + ' for ' + (job || 'no job yet') + (bill === 'Yes' ? ', on the invoice' : '') +
+    (file ? ', with ' + (kind === 'Photo' ? 'photo' : kind === 'PDF' ? 'PDF' : 'the email') + '.' : receipt === PENDING_RECEIPT ? ', receipt to come.' : ', no receipt.');
+  return { message: message, row: sheet.getLastRow() };
+}
+
+// ---------- receipts by email ----------
+// forward a digital receipt (or any email with a receipt photo/PDF attached) to your address with +receipts,
+// e.g. you+receipts@gmail.com. Type the job at the top (and the amount, and "invoice" to bill it), or put
+// them in the subject. Runs hourly; checkReceiptEmails() runs it now.
+var RECEIPT_LABEL = 'Receipts/Logged';
+
+function receiptAddress_() {
+  var me = Session.getEffectiveUser().getEmail();
+  return me.replace('@', '+receipts@');
+}
+
+function checkReceiptEmails() {
+  var label = GmailApp.getUserLabelByName(RECEIPT_LABEL) || GmailApp.createLabel(RECEIPT_LABEL);
+  var threads = GmailApp.search('to:' + receiptAddress_() + ' newer_than:14d', 0, 30);
+  var props = PropertiesService.getScriptProperties();
+  var seen = [];
+  try { seen = JSON.parse(props.getProperty('receiptMsgIds') || '[]'); } catch (err) {}
+  var names = receiptJobNames_();
+  var logged = [];
+  threads.forEach(function (t) {
+    t.getMessages().forEach(function (m) {
+      var to = (m.getTo() + ',' + m.getCc()).toLowerCase();
+      if (to.indexOf(receiptAddress_().toLowerCase()) < 0 || seen.indexOf(m.getId()) >= 0) return;
+      seen.push(m.getId());
+      props.setProperty('receiptMsgIds', JSON.stringify(seen.slice(-500)));
+      try {
+        var r = parseReceiptEmail_(m, names);
+        var res = addReceipt_(r);
+        logged.push(res.message + (r.noJob ? ' Pick its job on the Receipts tab (row ' + res.row + ').' : ''));
+      } catch (err) {
+        logged.push('Could not log "' + m.getSubject() + '": ' + err);
+      }
+    });
+    t.addLabel(label);
+  });
+  if (logged.length) {
+    updateJobStats_();
+    MailApp.sendEmail({ to: reportEmail_(), subject: logged.length + ' emailed receipt' + (logged.length > 1 ? 's' : '') + ' logged',
+      htmlBody: '<ul>' + logged.map(function (x) { return '<li>' + escape_(x) + '</li>'; }).join('') + '</ul><p>Fix anything wrong on the Receipts tab.</p>' });
+  }
+  return logged;
+}
+
+// every job name on the Jobs tab, longest first, so "Smith railing" wins over "Smith"
+function receiptJobNames_() {
+  var jobs = ss_().getSheetByName(TAB.jobs);
+  var names = jobs ? jobNames_(jobs) : [];
+  names.push(SHOP);
+  return names.sort(function (a, b) { return b.length - a.length; });
+}
+
+// pure text parsing, kept apart from Gmail so it can be tested: { subject, body, from } -> receipt fields
+function parseReceiptText_(subject, body, from, names) {
+  var marker = /^-{3,}\s*Forwarded message|^Begin forwarded message|^From:\s/im;
+  var cut = body.search(marker);
+  var subj = String(subject || '').replace(/^\s*((fwd?|fw|re)\s*:\s*)+/i, '').trim();
+  // forwarded: what you typed above the forward is yours. not forwarded: the subject and first lines are yours
+  var mine = cut >= 0 ? body.slice(0, cut).trim() : (subj + '\n' + body.slice(0, 300)).trim();
+  var original = cut >= 0 ? body.slice(cut) : body;
+  var note = mine || subj;
+  var hay = (mine + '\n' + subj).toLowerCase();
+
+  var job = '';
+  for (var i = 0; i < names.length; i++) {
+    var n = names[i].toLowerCase();
+    if (n && new RegExp('(^|[^a-z0-9])' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^a-z0-9]|$)').test(hay)) { job = names[i]; break; }
+  }
+
+  var amount = 0;
+  var typed = /\$\s?(\d[\d,]*(?:\.\d{1,2})?)|(?:^|\s)(\d[\d,]*\.\d{2})(?:\s|$)/.exec(mine);
+  if (typed) amount = Number((typed[1] || typed[2]).replace(/,/g, ''));
+  if (!amount) {
+    var best = 0, any = 0, re = /\$\s?(\d[\d,]*\.\d{2})/g, mm;
+    original.split(/\n/).forEach(function (line) {
+      var isTotal = /\btotal\b/i.test(line) && !/sub\s?-?total|savings|discount|tax\b(?!.*total)/i.test(line);
+      while ((mm = re.exec(line))) {
+        var v = Number(mm[1].replace(/,/g, ''));
+        if (isTotal && v > best) best = v;
+        if (v > any) any = v;
+      }
+    });
+    amount = best || any;
+  }
+
+  var vendor = '';
+  var fwdFrom = /^From:\s*"?([^"<\n]+?)"?\s*(?:<([^>\n]+)>)?\s*$/im.exec(original);
+  var personal = /@(gmail|googlemail|icloud|me|mac|yahoo|hotmail|outlook|aol)\./i.test(String(from || ''));
+  var raw = fwdFrom ? fwdFrom[1] : personal ? '' : String(from || '').replace(/<[^>]*>/, '').replace(/"/g, '');
+  vendor = raw.trim();
+  if (/@/.test(vendor)) vendor = vendor.replace(/^.*@/, '').replace(/\.(com|net|org|co|us)$/i, '');
+
+  var bill = /\b(invoice|bill it|bill)\b/i.test(mine) ? 'Yes' : 'No';
+  var what = note.replace(/\$?\s?\d[\d,]*(\.\d{1,2})?/g, ' ').replace(/\b(invoice|bill it|bill|receipt|for)\b/gi, ' ');
+  if (job) what = what.replace(new RegExp(job.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'), ' ');
+  what = what.replace(/\s+/g, ' ').replace(/^[\s,.:;-]+|[\s,.:;-]+$/g, '');
+  if (!what) what = subj;
+  return { job: job, noJob: !job, amount: amount, vendor: vendor, bill: bill, what: what.slice(0, 120) };
+}
+
+function parseReceiptEmail_(m, names) {
+  var r = parseReceiptText_(m.getSubject(), m.getPlainBody() || '', m.getFrom(), names);
+  var files = m.getAttachments({ includeInlineImages: false }).filter(function (a) {
+    return /^application\/pdf$|^image\//.test(a.getContentType()) && a.getSize() > 5000;
+  });
+  var stamp = Utilities.formatDate(m.getDate(), Session.getScriptTimeZone(), 'yyyy-MM-dd HHmm');
+  var base = stamp + ' ' + (r.job || 'receipt') + (r.vendor ? ' ' + r.vendor : '');
+  if (files.length) {
+    r.blob = files[0].copyBlob().setName(base + (files[0].getContentType() === 'application/pdf' ? '.pdf' : '.jpg'));
+  } else {
+    var html = '<p style="font:12px sans-serif;color:#555">From: ' + escape_(m.getFrom()) + '<br>Date: ' + escape_(String(m.getDate())) + '<br>Subject: ' + escape_(m.getSubject()) + '</p>' + m.getBody();
+    r.blob = Utilities.newBlob(html, 'text/html', base + '.html').getAs('application/pdf').setName(base + ' (email).pdf');
+    r.kind = 'Email';
+  }
+  r.notes = files.length > 1 ? files.length + ' attachments in the email' : '';
+  return r;
+}
+
+function receiptKind_(type) {
+  type = String(type || '');
+  return type === 'application/pdf' ? 'PDF' : /^image\//.test(type) ? 'Photo' : 'Email';
+}
+
+function sniffType_(bytes) {
+  var b = function (i) { return (bytes[i] + 256) % 256; };
+  if (bytes.length > 4 && b(0) === 0x25 && b(1) === 0x50 && b(2) === 0x44 && b(3) === 0x46) return 'application/pdf';
+  if (bytes.length > 4 && b(0) === 0x89 && b(1) === 0x50 && b(2) === 0x4e && b(3) === 0x47) return 'image/png';
+  return 'image/jpeg';
+}
+
+// newest "Pending" row for this job (same amount, or any amount when none was given)
+function pendingReceiptRow_(sheet, job, amount) {
+  if (sheet.getLastRow() < 2) return 0;
+  var rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, RECEIPT_HEADERS.length).getValues();
+  for (var i = rows.length - 1; i >= 0; i--) {
+    var r = rows[i];
+    if (String(r[R.receipt - 1]).trim() !== PENDING_RECEIPT) continue;
+    if (String(r[R.job - 1]).trim().toLowerCase() !== job.toLowerCase()) continue;
+    if (amount && Math.abs((Number(r[R.amount - 1]) || 0) - amount) > 0.005) continue;
+    return i + 2;
+  }
+  return 0;
+}
+
+// the job's Drive folder from the Jobs tab, if it has one
+function receiptParent_(job) {
+  var biz = String(getSetting_('Business name') || 'Lucky Catalog 8');
+  var fallback = child_(DriveApp.getRootFolder(), biz);
+  var jobs = ss_().getSheetByName(TAB.jobs);
+  if (!jobs || jobs.getLastRow() < 2) return fallback;
+  var headers = jobs.getRange(1, 1, 1, jobs.getLastColumn()).getValues()[0];
+  var col = headers.indexOf('Drive folder');
+  if (col < 0) return fallback;
+  var rows = jobs.getRange(2, 1, jobs.getLastRow() - 1, col + 1).getValues();
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][0]).trim().toLowerCase() !== job.toLowerCase()) continue;
+    var m = /folders\/([-\w]{20,})/.exec(String(rows[i][col])) || /^([-\w]{20,})$/.exec(String(rows[i][col]).trim());
+    if (!m) return fallback;
+    try { return DriveApp.getFolderById(m[1]); } catch (err) { return fallback; }
+  }
+  return fallback;
 }
 
 function addJobs_(jobs, names) {
@@ -578,6 +775,8 @@ function receiptRows_() {
       photo: String(r[R.photo - 1]),
       fileId: String(r[R.fileId - 1]),
       notes: String(r[R.notes - 1]),
+      what: String(r[R.what - 1] || ''),
+      receipt: String(r[R.receipt - 1] || ''),
     };
   });
 }
@@ -654,6 +853,7 @@ function hourly() {
   try { ensureMonthlyTrigger_(); } catch (err) { console.error('monthly trigger: ' + err); }
   try { dailyDrafts_(); } catch (err) { console.error('daily drafts: ' + err); }
   try { makeRequestedInvoices_(); } catch (err) { console.error('invoices: ' + err); }
+  try { checkReceiptEmails(); } catch (err) { console.error('receipt emails: ' + err); }
 }
 
 // ---------- quotes, Drive folders and renames ----------
@@ -918,6 +1118,8 @@ function onReceipt(e) {
     photo,
     match ? match[0] : '',
     first(Q.notes),
+    '',
+    photo ? 'Photo' : NO_RECEIPT,
   ]);
   updateJobStats_();
 }
@@ -1431,7 +1633,9 @@ function makeInvoice_(jobs, row, r, extra, assets) {
   });
   var items = [{ description: title, amount: price }];
   billed.forEach(function (b) {
-    items.push({ description: 'Materials: ' + (b.vendor || 'receipt') + (b.notes ? ' (' + b.notes + ')' : ''), amount: b.amount });
+    var head = b.vendor || b.what || 'receipt';
+    var about = [b.vendor ? b.what : '', b.notes.replace(/^Added on Jobo$/, '')].filter(function (x) { return String(x || '').trim(); }).join(', ');
+    items.push({ description: 'Materials: ' + head + (about ? ' (' + about + ')' : ''), amount: b.amount });
   });
   // deposits already invoiced come off the final invoice
   if (!extra) {
@@ -2044,7 +2248,7 @@ function testOverdueDraft() {
 
 // ---------- materials logged on Jobo ----------
 
-// [{ id, job, amount, bill }] -> Receipts rows (no photo). ids already seen are skipped, so a retried sync never doubles.
+// [{ id, job, amount, bill, what, receipt }] -> Receipts rows (no photo; receipt 'pending' = a photo/PDF comes later by Siri or email). ids already seen are skipped, so a retried sync never doubles.
 function addMaterials_(list) {
   if (!list.length) return [];
   var props = PropertiesService.getScriptProperties();
@@ -2056,7 +2260,7 @@ function addMaterials_(list) {
     got.push(m.id);
     if (seen.indexOf(m.id) >= 0) return;
     seen.push(m.id);
-    addReceipt_({ job: m.job, amount: m.amount, bill: m.bill ? 'Yes' : 'No', vendor: '', notes: 'Added on Jobo' });
+    addReceipt_({ job: m.job, amount: m.amount, bill: m.bill ? 'Yes' : 'No', vendor: '', what: m.what || '', receipt: m.receipt === 'pending' ? 'pending' : 'none', notes: 'Added on Jobo' });
   });
   props.setProperty('materialIds', JSON.stringify(seen.slice(-300)));
   return got;
@@ -2093,7 +2297,9 @@ function jobFileNow_(name) {
         if (format && blob.getBytes().length < 6e6) { photo = { data: Utilities.base64Encode(blob.getBytes()), format: format }; photos++; }
       } catch (err) {}
     }
-    return { date: ymd(x.date), vendor: x.vendor, amount: x.amount, add_to_invoice: x.bill, notes: x.notes, photo: photo };
+    var tag = x.receipt === NO_RECEIPT ? 'NO RECEIPT' : x.receipt === PENDING_RECEIPT ? 'receipt to come' : '';
+    var about = [x.what, x.notes.replace(/^Added on Jobo$/, ''), tag].filter(function (t) { return String(t || '').trim(); }).join(' · ');
+    return { date: ymd(x.date), vendor: x.vendor, amount: x.amount, add_to_invoice: x.bill, notes: about, photo: photo };
   });
   var quotes = String(r[J.quote - 1] || '').toUpperCase().split(/[,\s]+/);
   var docs = documentRows_().filter(function (d) { return d.number && (d.job === j.name || (d.type === 'quote' && quotes.indexOf(d.number.toUpperCase()) >= 0)); });
