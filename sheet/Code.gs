@@ -2314,13 +2314,13 @@ function makeQuote_(q) {
     var n = nextNumber_('Quote prefix', 'Next quote number', 'LC8-Q', 1001);
     var date = today_();
     var spec = { type: 'quote', number: n.number, date: date, job: title, client: { name: client }, items: [{ description: title, amount: price }] };
-    // optional deposit on the quote: the amount and how to pay it, so the client can book without another email
+    // optional deposit on the quote: the amount and how to pay it, so the client can pay it without another email
     var pct = Number(q.deposit) || 0, deposit = 0;
     if (pct > 0 && pct <= 100) {
       deposit = Math.round(price * pct) / 100;
       spec.deposit_note = pct === 100
-        ? 'Payment in full (' + money_(deposit) + ') books the job.'
-        : 'A ' + pct + '% deposit (' + money_(deposit) + ') books the job. The deposit comes off the final invoice.';
+        ? 'Payment in full required: ' + money_(deposit) + '.'
+        : pct + '% deposit required: ' + money_(deposit) + '. The deposit comes off the final invoice.';
       spec.payment_instructions = payInstructions_(settingsMap_(), deposit);
     }
     var fileName = date + ' ' + client + ' - Quote ' + n.number + '.pdf';
@@ -2419,7 +2419,7 @@ function docDraft_(d) {
     if (formUrl && !(known && known.email && known.phone && known.address)) msg += 'If you\'d like to go ahead, please add your contact and billing details here so the invoice and receipts reach you: ' + formUrl + '\n\n';
     if (d.deposit) {
       var dpay = payInstructions_(settingsMap_(), d.deposit);
-      msg += (d.depositPct === 100 ? 'To book it, payment in full is ' : 'To book it, the ' + d.depositPct + '% deposit is ') + money_(d.deposit) + '.\n\n' + (dpay ? 'How to pay:\n' + dpay + '\n\n' : '');
+      msg += (d.depositPct === 100 ? 'Payment in full required: ' : d.depositPct + '% deposit required: ') + money_(d.deposit) + '.\n\n' + (dpay ? 'How to pay:\n' + dpay + '\n\n' : '');
     }
   } else if (d.kind === 'Receipt') {
     subject = 'Receipt ' + d.number + ': ' + d.title;

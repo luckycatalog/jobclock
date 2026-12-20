@@ -274,7 +274,7 @@ function lc8DocPdf_(jsPDF, assets, spec, biz) {
     if (instr) sections.push(['HOW TO PAY', instr]);
   }
   if (kind === 'quote' && spec.scope_notes) sections.push(['SCOPE', spec.scope_notes]);
-  if (kind === 'quote' && spec.deposit_note) sections.push(['TO GO AHEAD', spec.deposit_note]);
+  if (kind === 'quote' && spec.deposit_note) sections.push([spec.deposit_title || 'DEPOSIT REQUIRED', spec.deposit_note]);
   if (kind === 'quote' && spec.deposit_note && spec.payment_instructions) sections.push(['HOW TO PAY THE DEPOSIT', spec.payment_instructions]);
   if (kind === 'receipt') {
     var paid = spec.paid_label || 'Paid in full';
