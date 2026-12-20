@@ -111,6 +111,8 @@ interface SheetReply {
   archive?: ArchivedJob[];
   ran?: OfficeRun;
   invoices?: number;
+  requested?: number;
+  pending?: number;
   already?: string;
   quotes?: Quote[];
 }
@@ -347,8 +349,8 @@ export default function App() {
             ? 'CHECK YOUR EMAIL!'
             : run.run === 'job'
               ? 'SUMMARY SENT!'
-              : reply.invoices
-                ? 'INVOICE EMAILED!'
+              : reply.requested || reply.pending
+                ? 'INVOICE REQUESTED!'
                 : reply.already
                   ? `RESENT ${reply.already}`
                   : 'NOTHING TO INVOICE';
@@ -646,7 +648,7 @@ export default function App() {
   const request = useCallback(
     (req: OfficeRequest) => {
       officeRun.current = req;
-      say(req.run === 'report' ? 'MAKING YOUR PDF...' : req.run === 'job' ? 'MAKING SUMMARY...' : 'MAKING INVOICE...', 8000);
+      say(req.run === 'report' ? 'MAKING YOUR PDF...' : req.run === 'job' ? 'MAKING SUMMARY...' : 'ASKING FOR INVOICE...', 8000);
       setConfirm(null);
       setScreen('jobs');
       void sync();
@@ -1120,7 +1122,7 @@ export default function App() {
                       : confirm.action === 'reopen'
                         ? 'ORIGINAL HOURS STAY SEPARATE. FREE TOUCH-UP, OR BILL THE EXTRA WORK?'
                         : confirm.action === 'archived'
-                          ? `${priceOf(confirm.job) ? `${money(priceOf(confirm.job)!)} · ` : ''}${formatHours(archive.find(a => a.name === confirm.job)?.totalSeconds ?? 0).toUpperCase()} LOGGED. INVOICE AND SUMMARY ARE EMAILED TO YOU.`
+                          ? `${priceOf(confirm.job) ? `${money(priceOf(confirm.job)!)} · ` : ''}${formatHours(archive.find(a => a.name === confirm.job)?.totalSeconds ?? 0).toUpperCase()} LOGGED. SUMMARY NOW, INVOICE WITHIN THE HOUR.`
                         : 'MOVES TO THE ARCHIVE. HOURS STAY. YOU CAN REOPEN IT ANYTIME.'}
                   </p>
                   <Menu
@@ -1173,21 +1175,19 @@ export default function App() {
                 <>
                   <Title
                     text={pickPurpose === 'invoice' ? 'Invoice a job' : pickPurpose === 'summary' ? 'Job summary' : 'Archive'}
-                    sub={
-                      pickPurpose === 'invoice'
-                        ? 'PICK = INVOICE'
-                        : pickPurpose === 'summary'
-                          ? 'PICK = SUMMARY'
-                          : pickList.length
-                            ? 'PICK = REOPEN'
-                            : 'EMPTY'
-                    }
+                    sub={pickPurpose !== 'archive' ? undefined : pickList.length ? 'PICK = REOPEN' : 'EMPTY'}
                   />
                   {pickList.length ? (
                     <Menu
                       items={pickList.map(a => ({
                         label: a.name,
-                        detail: `${(priceOf(a.name) ?? a.price) ? `${money((priceOf(a.name) ?? a.price)!)} · ` : ''}${formatHours(totalFor(a.name) || a.totalSeconds)}`,
+                        // one short detail in pick modes so long job names fit: price to invoice, hours to summarize
+                        detail:
+                          pickPurpose === 'invoice'
+                            ? (priceOf(a.name) ?? a.price) ? money((priceOf(a.name) ?? a.price)!) : 'NO PRICE'
+                            : pickPurpose === 'summary'
+                              ? formatHours(totalFor(a.name) || a.totalSeconds)
+                              : `${(priceOf(a.name) ?? a.price) ? `${money((priceOf(a.name) ?? a.price)!)} · ` : ''}${formatHours(totalFor(a.name) || a.totalSeconds)}`,
                       }))}
                       index={Math.min(archiveIndex, pickList.length - 1)}
                       onPick={i => {
