@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>lucky catalog 8 · client details</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Archivo:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root { --ink: #000; --grey: #6b6b6b; --line: #000; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #fff; color: var(--ink); }
+  body { font-family: "Archivo", "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+  main { max-width: 440px; margin: 0 auto; padding: 72px 24px 64px; text-align: center; }
+  .bold { font-family: "Archivo Black", "Arial Black", sans-serif; font-weight: 400; }
+  h1 { font-size: 22px; margin: 0 0 22px; }
+  .tag { font-size: 22px; margin: 0; }
+  hr { border: 0; border-top: 2px solid var(--line); width: 100%; max-width: 320px; margin: 40px auto; }
+  h2 { font-size: 20px; margin: 0 0 10px; }
+  .sub { font-size: 15px; color: var(--grey); margin: 0 0 4px; line-height: 1.45; }
+  .quote { font-size: 14px; margin: 10px 0 0; }
+  form { text-align: left; margin-top: 34px; }
+  label { display: block; font-family: "Archivo Black", "Arial Black", sans-serif; font-size: 14px; margin: 0 0 6px; }
+  label .opt { font-family: "Archivo", sans-serif; color: var(--grey); font-size: 13px; }
+  .field { margin-bottom: 26px; }
+  input, textarea { width: 100%; font: 400 17px/1.4 "Archivo", "Helvetica Neue", Arial, sans-serif; color: var(--ink);
+    border: 0; border-bottom: 1.5px solid var(--ink); border-radius: 0; padding: 8px 0; background: transparent; outline: none; }
+  textarea { resize: vertical; min-height: 64px; }
+  input:focus, textarea:focus { border-bottom-width: 3px; padding-bottom: 6.5px; }
+  .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+  button { display: block; width: 100%; margin-top: 8px; padding: 16px; font-family: "Archivo Black", "Arial Black", sans-serif; font-size: 17px;
+    background: var(--ink); color: #fff; border: 2px solid var(--ink); border-radius: 0; cursor: pointer; }
+  button:hover { background: #fff; color: var(--ink); }
+  button:disabled { opacity: .5; cursor: default; }
+  .err { color: #b00020; font-size: 15px; min-height: 22px; margin: 14px 0 0; text-align: center; }
+  .done { display: none; }
+  .done h2 { margin-top: 34px; }
+  .contact { font-size: 17px; margin: 0 0 14px; }
+  .contact a { color: var(--ink); text-decoration: none; }
+  .small { font-size: 12px; color: var(--grey); margin-top: 28px; }
+</style>
+</head>
+<body>
+<main>
+  <p class="bold tag" style="margin-bottom:22px">lucky catalog 8</p>
+  <p class="bold tag">fabrication + restoration</p>
+  <hr>
+  <h2 class="bold">client details</h2>
+  <p class="sub">So quotes, invoices and receipts reach you without back and forth. Takes a minute.</p>
+  <p class="bold quote" id="forQuote" hidden></p>
+
+  <form id="f" novalidate>
+    <div class="field"><label for="name">your name or business</label><input id="name" name="name" autocomplete="name" maxlength="100" required></div>
+    <div class="field"><label for="email">email</label><input id="email" name="email" type="email" autocomplete="email" maxlength="120" required></div>
+    <div class="field"><label for="phone">phone <span class="opt">(optional)</span></label><input id="phone" name="phone" type="tel" autocomplete="tel" maxlength="40"></div>
+    <div class="field"><label for="address">address for invoices and delivery <span class="opt">(optional)</span></label><textarea id="address" name="address" autocomplete="street-address" maxlength="300" rows="2"></textarea></div>
+    <div class="field"><label for="notes">anything else? <span class="opt">(optional)</span></label><textarea id="notes" name="notes" maxlength="1000" rows="2"></textarea></div>
+    <div class="hp" aria-hidden="true"><label for="website">website</label><input id="website" name="website" tabindex="-1" autocomplete="off"></div>
+    <button class="bold" id="send" type="submit">send</button>
+    <p class="err" id="err" role="alert"></p>
+  </form>
+
+  <div class="done" id="done">
+    <h2 class="bold">thank you.</h2>
+    <p class="sub">Got it. Your details are saved for your quote, invoice and receipts.</p>
+  </div>
+
+  <hr>
+  <p class="bold contact"><a href="mailto:luckycatalog8@gmail.com">luckycatalog8@gmail.com</a></p>
+  <p class="bold contact"><a href="tel:+19295494455">929-549-4455</a></p>
+  <p class="small">Your details are only used for your job with Lucky Catalog 8.</p>
+</main>
+<script>
+(function () {
+  // the Job Clock sheet's web app. This page can only add client details; everything else needs the sync key.
+  var ENDPOINT = 'https://script.google.com/macros/s/AKfycbynSxC4zX6tLLZFsfx5xuCRJA325yt-4xPzak7QV3J29b4LDSen-fkbcPpH9l9m0agV/exec';
+  var started = Date.now();
+  var q = (new URLSearchParams(location.search).get('q') || '').trim().toUpperCase();
+  if (!/^LC8-Q\d{3,6}$/.test(q)) q = '';
+  if (q) { var fq = document.getElementById('forQuote'); fq.textContent = 'for quote ' + q; fq.hidden = false; }
+
+  var f = document.getElementById('f'), err = document.getElementById('err'), btn = document.getElementById('send');
+  function val(id) { return document.getElementById(id).value.trim(); }
+  function show(msg) { err.textContent = msg; }
+
+  f.addEventListener('submit', function (e) {
+    e.preventDefault();
+    show('');
+    var data = { action: 'clientDetails', quote: q, name: val('name'), email: val('email'), phone: val('phone'),
+      address: val('address'), notes: val('notes'), website: document.getElementById('website').value, ms: Date.now() - started };
+    if (!data.name) { show('Please add your name.'); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(data.email)) { show('Please check your email.'); return; }
+    btn.disabled = true; btn.textContent = 'sending…';
+    // the sheet ignores forms sent within a couple of seconds of opening (bots); a fast typist just waits a moment
+    setTimeout(function () {
+      data.ms = Date.now() - started;
+      fetch(ENDPOINT, { method: 'POST', body: JSON.stringify(data) })
+        .then(function (r) { return r.json(); })
+        .then(function (res) {
+          if (res && res.ok) { f.style.display = 'none'; document.getElementById('done').style.display = 'block'; return; }
+          show((res && res.error) || 'Something went wrong. Please email luckycatalog8@gmail.com.');
+          btn.disabled = false; btn.textContent = 'send';
+        })
+        .catch(function () {
+          show('Could not send. Please try again, or email luckycatalog8@gmail.com.');
+          btn.disabled = false; btn.textContent = 'send';
+        });
+    }, Math.max(0, 2700 - (Date.now() - started)));
+  });
+})();
+</script>
+</body>
+</html>

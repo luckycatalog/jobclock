@@ -105,6 +105,7 @@ var SETTINGS_DEFAULTS = [
   ['Set-aside: federal income %', 12],
   ['Set-aside: NY State %', 5.5],
   ['Set-aside: NYC %', 3.5],
+  ['Client page', 'https://luckycatalog.github.io/jobclock/details/'],
   ['Report email', ''],
   ['Receipt form', ''],
   ['Receipt form id', ''],
@@ -235,6 +236,8 @@ function doPost(e) {
   } catch (err) {
     return reply_({ ok: false, error: 'bad request' });
   }
+  // the public client details page: no sync key, only ever adds to the Clients tab
+  if (body.action === 'clientDetails') return reply_(clientIntake_(body));
   if (body.token !== SYNC_KEY) return reply_({ ok: false, error: 'wrong sync key' });
 
   var lock = LockService.getScriptLock();
@@ -1173,6 +1176,55 @@ function onClientForm(e) {
       [c.email, c.phone, c.address, c.notes].filter(String).map(escape_).join('<br>') + '</p><p>Saved on the Clients tab.</p>' });
 }
 
+// the public client details page (web/details). Anyone can reach it, so: honeypot, minimum fill time,
+// field checks, rate limits, and it only adds to Clients (never overwrites a filled cell, like the form).
+function clientIntake_(b) {
+  var clean = function (v, max, raw) {
+    v = String(v == null ? '' : v).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim();
+    if (v.length > max) return null;
+    return !raw && /^[=+\-@]/.test(v) ? "'" + v : v;  // no formulas in the sheet
+  };
+  var ok = { ok: true };
+  if (String(b.website || '')) return ok;              // bots fill the hidden field; pretend it worked
+  if (!(Number(b.ms) >= 2500)) return { ok: false, error: 'Please try again.' };
+  var c = { name: clean(b.name, 100), email: clean(b.email, 120), phone: clean(b.phone, 40, true), address: clean(b.address, 300), notes: clean(b.notes, 1000) };
+  if (c.name === null || c.email === null || c.phone === null || c.address === null || c.notes === null) return { ok: false, error: 'Something is too long.' };
+  if (!c.name) return { ok: false, error: 'Please add your name.' };
+  c.email = c.email.toLowerCase();
+  if (!/^[^\s@<>,;"']+@[^\s@<>,;"']+\.[a-z]{2,}$/i.test(c.email)) return { ok: false, error: 'Please check your email.' };
+  if (c.phone && !/^[+()\d\s.\-x]{7,40}$/i.test(c.phone)) return { ok: false, error: 'Please check your phone number.' };
+  if (((c.notes + ' ' + c.address).match(/https?:\/\/|www\./gi) || []).length > 1) return { ok: false, error: 'Please leave out links.' };
+  var cache = CacheService.getScriptCache();
+  var hour = 'intake' + Math.floor(Date.now() / 3600000), per = 'intake:' + c.email;
+  var count = Number(cache.get(hour) || 0);
+  if (count >= 30 || Number(cache.get(per) || 0) >= 3) return { ok: false, error: 'Too many tries. Please email ' + (getSetting_('Email') || 'us') + '.' };
+  cache.put(hour, String(count + 1), 3700);
+  cache.put(per, String(Number(cache.get(per) || 0) + 1), 3600);
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    // a link from a quote (?q=LC8-Q1007) files the details under that quote's client
+    var quote = /^LC8-Q\d{3,6}$/i.test(String(b.quote || '')) ? String(b.quote).toUpperCase() : '';
+    var d = quote ? documentRows_().filter(function (x) { return x.number && x.number.toUpperCase() === quote; })[0] : null;
+    var typed = String(c.name).replace(/^'/, '');
+    if (d && d.client) {
+      if (typed.toLowerCase() !== d.client.toLowerCase()) c.notes = (c.notes ? c.notes + ' | ' : '') + 'Filled in as ' + typed;
+      c.name = d.client;
+    }
+    upsertClient_(c, 'Client page' + (quote ? ' (' + quote + ')' : ''));
+  } finally {
+    lock.releaseLock();
+  }
+  try {
+    MailApp.sendEmail({ to: reportEmail_(), subject: 'Client details: ' + String(c.name).replace(/^'/, '') + (quote ? ' (' + quote + ')' : ''),
+      htmlBody: '<p><b>' + escape_(String(c.name).replace(/^'/, '')) + '</b> sent their details from the client page' + (quote ? ' for quote ' + escape_(quote) : '') + '.</p><p>' +
+        [c.email, c.phone, c.address, c.notes].filter(String).map(function (v) { return escape_(String(v).replace(/^'/, '')); }).join('<br>') +
+        '</p><p>Saved on the Clients tab (filled cells are never overwritten).</p>' });
+  } catch (err) { console.log('intake email: ' + err); }
+  return ok;
+}
+
 // a client answered one of our documents ("Re: Quote LC8-Q1004: ..."): save their email (and name) to Clients
 function clientEmailsFromReplies_() {
   var props = PropertiesService.getScriptProperties();
@@ -1912,7 +1964,8 @@ var ASSET_SHA256 = {
   'DejaVuSans.ttf': 'ae7b7855e115a5966d8b1b3f80f254ccc117ec86f9965e202ee2940453837280',
   'DejaVuSans-Bold.ttf': '5c1247acef7f2b8522a31742c76d6adcb5569bacc0be7ceaa4dc39dd252ce895',
   'mascot.png': '95899340a7f7e2179cf7af3016ac6122bf891f6720e51387d46eb82216a41aec',
-  'mascot-private.png': '04cc6625909ded6bb6356699eb442ca0773621f3bdd469793b2a525259dc39d7'
+  'mascot-private.png': '04cc6625909ded6bb6356699eb442ca0773621f3bdd469793b2a525259dc39d7',
+  'qrcode.js': '79ec86f82856005b1c887905cfccfcfbec3821ca61c7fd5a952faa5f778f791c'
 };
 
 function fetchAsset_(name) {
@@ -1935,6 +1988,29 @@ function brandAssets_(withPrivate) {
     mascot: Utilities.base64Encode(fetchAsset_('mascot.png')),
     privateMascot: withPrivate ? Utilities.base64Encode(fetchAsset_('mascot-private.png')) : ''
   };
+}
+
+// QR code for a link, as rows of '1' (dark) and '0' for BrandedPdf.gs to draw (qrcode-generator, MIT)
+function qrModules_(text) {
+  var g = globalThis;
+  if (!g.qrcode) (0, eval)(Utilities.newBlob(fetchAsset_('qrcode.js')).getDataAsString());
+  var q = g.qrcode(0, 'M');
+  q.addData(String(text));
+  q.make();
+  var n = q.getModuleCount(), rows = [];
+  for (var r = 0; r < n; r++) {
+    var row = '';
+    for (var c = 0; c < n; c++) row += q.isDark(r, c) ? '1' : '0';
+    rows.push(row);
+  }
+  return rows;
+}
+
+// the branded client details page (web/details in this repo, on GitHub Pages); ?q= ties it to a quote
+function clientPageUrl_(quote) {
+  var base = String(getSetting_('Client page') || '').trim();
+  if (!base) return '';
+  return base + (quote ? (base.indexOf('?') < 0 ? '?' : '&') + 'q=' + encodeURIComponent(quote) : '');
 }
 
 function pdfBlob_(bytes, name) {
@@ -2323,6 +2399,14 @@ function makeQuote_(q) {
         : pct + '% deposit required: ' + money_(deposit) + '. The deposit comes off the final invoice.';
       spec.payment_instructions = payInstructions_(settingsMap_(), deposit);
     }
+    // QR code to the client details page, so a printed quote works too
+    var page = clientPageUrl_(n.number);
+    if (page) {
+      try {
+        spec.qr = { modules: qrModules_(page), title: 'YOUR DETAILS', text: 'Scan to send your contact and billing details so the invoice and receipts reach you.',
+          url: page.replace(/^https?:\/\//, '') };
+      } catch (err) { console.log('no QR on quote: ' + err); }
+    }
     var fileName = date + ' ' + client + ' - Quote ' + n.number + '.pdf';
     var blob = pdfBlob_(lc8DocPdf_(assets.jsPDF, assets, spec), fileName);
     var biz = String(getSetting_('Business name') || 'Lucky Catalog 8');
@@ -2415,7 +2499,7 @@ function docDraft_(d) {
     subject = 'Quote ' + d.number + ': ' + d.title;
     msg = 'Attached is quote ' + d.number + ' for ' + d.title + ' (' + money_(d.amount) + '). Let me know if you have any questions, or if you\'d like to go ahead.\n\n';
     var known = clientFor_(d.client);
-    var formUrl = String(getSetting_('Client form') || '');
+    var formUrl = clientPageUrl_(d.number) || String(getSetting_('Client form') || '');
     if (formUrl && !(known && known.email && known.phone && known.address)) msg += 'If you\'d like to go ahead, please add your contact and billing details here so the invoice and receipts reach you: ' + formUrl + '\n\n';
     if (d.deposit) {
       var dpay = payInstructions_(settingsMap_(), d.deposit);
