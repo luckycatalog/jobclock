@@ -1,7 +1,7 @@
 {
   "$schema": "https://apps.bridgething.com/schemas/catalog/v1.json",
   "schema": "catalog.v1",
-  "updated_at": "2026-12-20T14:02:28.553Z",
+  "updated_at": "2026-12-20T15:40:12.642Z",
   "repo": {
     "name": "Layson Studio",
     "description": "Shop tools by Layson Studio.",
@@ -22,6 +22,20 @@
       "homepage": "https://github.com/luckycatalog/jobclock",
       "source": "https://github.com/luckycatalog/jobclock",
       "versions": [
+        {
+          "version": "0.8.1",
+          "released_at": "2026-12-20T15:40:12.620Z",
+          "download": {
+            "url": "https://luckycatalog.github.io/jobclock/r/01a28a63-ea9b-7aa1-8901-ad219c4153c6/0.8.1.zip",
+            "size": 113456,
+            "sha256": "44d1a3e4804ab27d9b3d5f40e738e1f216255e26d8a8de700cd99e9012a74e90"
+          },
+          "permissions": [
+            "net.fetch"
+          ],
+          "min_libbridgething_version": "0.17.1",
+          "changelog": "- Close a job now saves a final job file in the job's folder (and emails it to you) about a minute after closing, so a closed job's numbers are always on hand. Jobs closed earlier get theirs on the next hourly run. Closing from the sheet's Status column does the same.\n- Needs the matching sheet script."
+        },
         {
           "version": "0.8.0",
           "released_at": "2026-12-20T14:02:28.363Z",
