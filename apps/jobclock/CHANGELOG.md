@@ -1,9 +1,16 @@
 # Jobo
 
-## 0.6.6
+## 0.7.1
 
 - Office > Invoice a job now asks for a branded invoice: the sheet marks the job "Requested" and Claude makes the branded PDF within the hour, files it in the job folder, logs it on the Documents tab and emails it to you. Jobo says INVOICE REQUESTED! If the job already has an invoice, its PDF link is emailed again.
-- Invoice a job shows just the price and Job summary just the hours, so job names have more room.
+- Invoice a job shows just the price and Job summary just the hours.
+
+## 0.7.0
+
+- + New job asks "From a quote?" when the sheet has open quotes (quotes in the Documents tab not yet tied to a job). Pick one and the keyboard starts with the quote's name (change it if you like) and the price dial starts at the quote's price. Pick No quote to type a name as before.
+- Rename job in a job's task list. Hours, receipts, documents and the job's Drive folder follow the new name, including time still waiting to send.
+- Long job names are never cut off: they shrink and wrap onto two lines in the lists and titles.
+- Needs the matching sheet script (Drive folder and Quote columns, folders made automatically).
 
 ## 0.6.5
 

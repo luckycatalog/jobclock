@@ -21,10 +21,10 @@ import {
   type Session,
 } from './clock';
 import { configGet, dayOf, device, endOfLocalDay, httpJson, initTime, storeDelete, storeGet, storePut, today, wallNow } from './device';
-import Keyboard from './Keyboard';
+import Keyboard, { MAX_NAME } from './Keyboard';
 import Mascot, { type Mood } from './Mascot';
 
-type Screen = 'jobs' | 'tasks' | 'timer' | 'keyboard' | 'confirm' | 'price' | 'archive' | 'office';
+type Screen = 'jobs' | 'tasks' | 'timer' | 'keyboard' | 'confirm' | 'price' | 'archive' | 'office' | 'quotes';
 type RowKind = Kind | 'new' | 'sync' | 'studio' | 'archive' | 'office';
 type Confirm = { action: 'delete' | 'done' | 'reopen' | 'archived'; job: string };
 
@@ -52,6 +52,24 @@ interface Reopen {
   job: string;
   bill: boolean;
   price: number;
+}
+
+// an open quote from the sheet's Documents tab, offered when adding a job
+interface Quote {
+  number: string;
+  job: string;
+  client: string;
+  amount: number;
+}
+
+interface JobQuote {
+  job: string;
+  quote: string;
+}
+
+interface Rename {
+  from: string;
+  to: string;
 }
 
 interface StudioEntry {
@@ -96,6 +114,7 @@ interface SheetReply {
   requested?: number;
   pending?: number;
   already?: string;
+  quotes?: Quote[];
 }
 
 interface MenuItem {
@@ -115,6 +134,8 @@ const SYNC_NOW = 'Send to sheet';
 const MARK_DONE = 'Mark job done';
 const DELETE_JOB = 'Delete job';
 const SET_PRICE = 'Set price';
+const RENAME_JOB = 'Rename job';
+const NO_QUOTE = 'No quote';
 const ARCHIVE = 'Archive';
 const OFFICE = 'Office';
 const STEPS = [1, 10, 50, 500];
@@ -148,6 +169,12 @@ export default function App() {
   const [prices, setPrices] = useState<PriceSet[]>([]);
   const [reopenJobs, setReopenJobs] = useState<Reopen[]>([]);
   const [archive, setArchive] = useState<ArchivedJob[]>([]);
+  const [quotes, setQuotes] = useState<Quote[]>([]);
+  const [jobQuotes, setJobQuotes] = useState<JobQuote[]>([]);
+  const [renames, setRenames] = useState<Rename[]>([]);
+  const [quoteIndex, setQuoteIndex] = useState(0);
+  // what the keyboard is for: a new job (maybe from a quote) or renaming one
+  const [draftFor, setDraftFor] = useState<{ mode: 'new'; quote: Quote | null } | { mode: 'rename'; job: string }>({ mode: 'new', quote: null });
   const [studioIn, setStudioIn] = useState<string | null>(null);
   const [studioQueue, setStudioQueue] = useState<StudioEntry[]>([]);
   const [priceEdit, setPriceEdit] = useState<PriceEdit | null>(null);
@@ -198,10 +225,12 @@ export default function App() {
   const rowKind: Kind = row.kind === 'shop' ? 'shop' : 'job';
   const tasks = tasksFor(rowKind);
   // a job's task list ends with the job's own actions; shop has none
-  const taskMenu: string[] = rowKind === 'job' ? [...tasks, SET_PRICE, MARK_DONE, DELETE_JOB] : [...tasks];
+  const taskMenu: string[] = rowKind === 'job' ? [...tasks, SET_PRICE, RENAME_JOB, MARK_DONE, DELETE_JOB] : [...tasks];
+  // quotes not yet picked for a job on this device
+  const openQuotes = quotes.filter(q => !jobQuotes.some(j => j.quote === q.number));
 
-  const ref = useRef({ screen, rows, row, safeIndex, taskMenu, taskIndex, session, pending, queue, newJobs, deleteJobs, doneJobs, allJobs, draft, confirm, confirmIndex, prices, reopenJobs, studioIn, studioQueue, priceEdit, archived, archiveIndex, officeIndex, jobs, pickPurpose, pickList: [] as { name: string; totalSeconds: number; price?: number }[] });
-  ref.current = { screen, rows, row, safeIndex, taskMenu, taskIndex, session, pending, queue, newJobs, deleteJobs, doneJobs, allJobs, draft, confirm, confirmIndex, prices, reopenJobs, studioIn, studioQueue, priceEdit, archived, archiveIndex, officeIndex, jobs, pickPurpose, pickList };
+  const ref = useRef({ screen, rows, row, safeIndex, taskMenu, taskIndex, session, pending, queue, newJobs, deleteJobs, doneJobs, allJobs, draft, confirm, confirmIndex, prices, reopenJobs, studioIn, studioQueue, priceEdit, archived, archiveIndex, officeIndex, jobs, pickPurpose, pickList: [] as { name: string; totalSeconds: number; price?: number }[], openQuotes, quoteIndex, jobQuotes, renames, draftFor });
+  ref.current = { screen, rows, row, safeIndex, taskMenu, taskIndex, session, pending, queue, newJobs, deleteJobs, doneJobs, allJobs, draft, confirm, confirmIndex, prices, reopenJobs, studioIn, studioQueue, priceEdit, archived, archiveIndex, officeIndex, jobs, pickPurpose, pickList, openQuotes, quoteIndex, jobQuotes, renames, draftFor };
   const syncing = useRef(false);
   const officeRun = useRef<OfficeRequest | null>(null);
   const wheelAt = useRef({ at: 0, streak: 0 });
@@ -224,6 +253,16 @@ export default function App() {
     ref.current.reopenJobs = list;
     setReopenJobs(list);
     void storePut('reopenJobs', list);
+  }, []);
+  const saveJobQuotes = useCallback((list: JobQuote[]) => {
+    ref.current.jobQuotes = list;
+    setJobQuotes(list);
+    void storePut('jobQuotes', list);
+  }, []);
+  const saveRenames = useCallback((list: Rename[]) => {
+    ref.current.renames = list;
+    setRenames(list);
+    void storePut('renameJobs', list);
   }, []);
   const saveStudioQueue = useCallback((list: StudioEntry[]) => {
     ref.current.studioQueue = list;
@@ -254,9 +293,11 @@ export default function App() {
     const token = await configGet('token');
     syncing.current = true;
     try {
-      const { queue: q, newJobs: n, deleteJobs: del, doneJobs: done, prices: pr, reopenJobs: ro, studioQueue: st } = ref.current;
+      const { queue: q, newJobs: n, deleteJobs: del, doneJobs: done, prices: pr, reopenJobs: ro, studioQueue: st, jobQuotes: jq, renames: rn } = ref.current;
       const run = officeRun.current;
-      setStatus(run ? 'working on it' : q.length || n.length || del.length || done.length || pr.length || ro.length || st.length ? 'syncing' : 'checking');
+      setStatus(
+        run ? 'working on it' : q.length || n.length || del.length || done.length || pr.length || ro.length || st.length || jq.length || rn.length ? 'syncing' : 'checking',
+      );
       const reply = (await httpJson(
         url,
         'post',
@@ -270,6 +311,8 @@ export default function App() {
           prices: pr,
           reopenJobs: ro,
           studio: st,
+          jobQuotes: jq,
+          renameJobs: rn,
           run: run?.run,
           job: run?.job,
         },
@@ -285,6 +328,12 @@ export default function App() {
       persistList('doneJobs', ref.current.doneJobs.filter(x => !done.includes(x)));
       savePrices(ref.current.prices.filter(x => !pr.includes(x)));
       saveReopens(ref.current.reopenJobs.filter(x => !ro.includes(x)));
+      saveJobQuotes(ref.current.jobQuotes.filter(x => !jq.includes(x)));
+      saveRenames(ref.current.renames.filter(x => !rn.includes(x)));
+      if (reply.quotes) {
+        setQuotes(reply.quotes);
+        void storePut('quotes', reply.quotes);
+      }
       if (reply.studio?.length) {
         const got = new Set(reply.studio);
         saveStudioQueue(ref.current.studioQueue.filter(e => !got.has(e.id)));
@@ -324,7 +373,7 @@ export default function App() {
     } finally {
       syncing.current = false;
     }
-  }, [persistList, savePrices, saveQueue, saveReopens, saveStudioQueue]);
+  }, [persistList, savePrices, saveQueue, saveReopens, saveStudioQueue, saveJobQuotes, saveRenames]);
 
   const enqueue = useCallback(
     (entry: Entry | null) => {
@@ -351,6 +400,14 @@ export default function App() {
     loaded.current = true;
     void (async () => {
       await initTime();
+      const [cachedQuotes, cachedJobQuotes, cachedRenames] = await Promise.all([
+        storeGet<Quote[]>('quotes', []),
+        storeGet<JobQuote[]>('jobQuotes', []),
+        storeGet<Rename[]>('renameJobs', []),
+      ]);
+      setQuotes(cachedQuotes);
+      saveJobQuotes(cachedJobQuotes);
+      saveRenames(cachedRenames);
       const [cachedJobs, cachedQueue, cachedNew, cachedDel, cachedDone, active, cachedPrices, cachedReopens, cachedArchive, cachedIn, cachedStudio] =
         await Promise.all([
           storeGet<Job[]>('jobs', []),
@@ -400,7 +457,7 @@ export default function App() {
       off();
       clearInterval(timer);
     };
-  }, [persistList, savePrices, saveQueue, saveReopens, saveStudioQueue, sync]);
+  }, [persistList, savePrices, saveQueue, saveReopens, saveStudioQueue, saveJobQuotes, saveRenames, sync]);
 
   // a steady tick redraws the clock and expires the grace window.
   useEffect(() => {
@@ -450,6 +507,7 @@ export default function App() {
     else if (sc === 'confirm') setConfirmIndex(c => Math.min((cf ? CONFIRM_OPTIONS[cf.action].length : 2) - 1, Math.max(0, c + dir)));
     else if (sc === 'archive') setArchiveIndex(a => Math.min(Math.max(0, ref.current.pickList.length - 1), Math.max(0, a + dir)));
     else if (sc === 'office') setOfficeIndex(o => Math.min(OFFICE_ITEMS.length - 1, Math.max(0, o + dir)));
+    else if (sc === 'quotes') setQuoteIndex(q => Math.min(ref.current.openQuotes.length, Math.max(0, q + dir)));
     else if (sc === 'price' && pe) {
       // spinning fast moves in bigger jumps
       const t = mono();
@@ -489,11 +547,33 @@ export default function App() {
     void sync();
   }, [enqueue, finalize, say, sync]);
 
-  const openKeyboard = useCallback(() => {
-    setDraft('');
+  const openKeyboard = useCallback((value = '', mode: typeof draftFor = { mode: 'new', quote: null }) => {
+    const v = value.trim().replace(/\s+/g, ' ').slice(0, MAX_NAME);
+    ref.current.draft = v;
+    setDraft(v);
     setDraftError('');
+    ref.current.draftFor = mode;
+    setDraftFor(mode);
     setScreen('keyboard');
   }, []);
+
+  // + New job: when the sheet has open quotes, ask first which one this job is for
+  const startNewJob = useCallback(() => {
+    if (!ref.current.openQuotes.length) {
+      openKeyboard();
+      return;
+    }
+    setQuoteIndex(0);
+    setScreen('quotes');
+  }, [openKeyboard]);
+
+  const pickQuote = useCallback(
+    (i: number) => {
+      const q = i === 0 ? null : ref.current.openQuotes[i - 1];
+      openKeyboard(q ? q.job || q.client : '', { mode: 'new', quote: q ?? null });
+    },
+    [openKeyboard],
+  );
 
   const openJob = useCallback(
     (i: number) => {
@@ -501,7 +581,7 @@ export default function App() {
       if (!r) return;
       setJobIndex(i);
       if (r.kind === 'sync') pushNow();
-      else if (r.kind === 'new') openKeyboard();
+      else if (r.kind === 'new') startNewJob();
       else if (r.kind === 'studio') {
         const inAt = ref.current.studioIn;
         const nowIso = wallNow().toISOString();
@@ -526,7 +606,7 @@ export default function App() {
         setScreen('tasks');
       }
     },
-    [openKeyboard, pushNow, saveStudioIn, saveStudioQueue, say, sync],
+    [startNewJob, pushNow, saveStudioIn, saveStudioQueue, say, sync],
   );
 
   const pickTask = useCallback(
@@ -536,6 +616,10 @@ export default function App() {
       if (!item) return;
       if (item === SET_PRICE) {
         openPrice(r.name, 'set', priceOf(r.name) ?? 0);
+        return;
+      }
+      if (item === RENAME_JOB) {
+        openKeyboard(r.name, { mode: 'rename', job: r.name });
         return;
       }
       if (item === MARK_DONE || item === DELETE_JOB) {
@@ -558,7 +642,7 @@ export default function App() {
       setScreen('timer');
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [finalize, openPrice, say, prices, jobs],
+    [finalize, openKeyboard, openPrice, say, prices, jobs],
   );
 
   const request = useCallback(
@@ -700,12 +784,13 @@ export default function App() {
     else if (sc === 'price') savePrice();
     else if (sc === 'archive') pickArchived(ai);
     else if (sc === 'office') runOffice(oi);
+    else if (sc === 'quotes') pickQuote(ref.current.quoteIndex);
     else if (sc === 'timer' && s) {
       const next = togglePause(s, now);
       setSession(next);
       void storePut('active', { job: next.job, task: next.task, kind: next.kind, ms: elapsedMs(next, now) });
     }
-  }, [openJob, pickArchived, pickTask, runConfirm, runOffice, savePrice]);
+  }, [openJob, pickArchived, pickQuote, pickTask, runConfirm, runOffice, savePrice]);
 
   const back = useCallback(() => {
     const { screen: sc, session: s } = ref.current;
@@ -724,7 +809,7 @@ export default function App() {
       setScreen(act === 'reopen' || act === 'archived' ? 'archive' : 'tasks');
     } else if (sc === 'archive') {
       setScreen(ref.current.pickPurpose === 'archive' ? 'jobs' : 'office');
-    } else if (sc === 'office') {
+    } else if (sc === 'office' || sc === 'quotes') {
       setScreen('jobs');
     } else if (sc === 'price') {
       const pe = ref.current.priceEdit;
@@ -735,8 +820,38 @@ export default function App() {
     }
   }, []);
 
+  const renameJob = useCallback(
+    (from: string, to: string) => {
+      const key = norm(from);
+      const swap = (n: string) => (norm(n) === key ? to : n);
+      // everything waiting on the device follows the new name; the sheet moves the rest
+      saveQueue(ref.current.queue.map(e => (norm(e.job) === key ? { ...e, job: to } : e)));
+      persistList('newJobs', ref.current.newJobs.map(swap));
+      persistList('doneJobs', ref.current.doneJobs.map(swap));
+      savePrices(ref.current.prices.map(p => ({ ...p, job: swap(p.job) })));
+      saveJobQuotes(ref.current.jobQuotes.map(q => ({ ...q, job: swap(q.job) })));
+      saveRenames([...ref.current.renames, { from, to }]);
+      const renamed = ref.current.jobs.map(j => (norm(j.name) === key ? { ...j, name: to } : j));
+      ref.current.jobs = renamed;
+      setJobs(renamed);
+      void storePut('jobs', renamed);
+      const p = ref.current.pending;
+      if (p && norm(p.session.job) === key) {
+        const moved = { ...p, session: { ...p.session, job: to } };
+        ref.current.pending = moved;
+        setPending(moved);
+        void storePut('active', { job: to, task: p.session.task, kind: p.session.kind, ms: p.session.accumulatedMs });
+      }
+      say('RENAMED!');
+      setScreen('tasks');
+      void sync();
+    },
+    [persistList, savePrices, saveJobQuotes, saveQueue, saveRenames, say, sync],
+  );
+
   const saveDraft = useCallback(() => {
     const name = ref.current.draft.trim().replace(/\s+/g, ' ');
+    const purpose = ref.current.draftFor;
     if (!name) {
       setDraftError('Type a name first');
       return;
@@ -746,7 +861,19 @@ export default function App() {
       return;
     }
     const existing = ref.current.allJobs.findIndex(j => norm(j.name) === norm(name));
+    if (purpose.mode === 'rename') {
+      if (name === purpose.job) setScreen('tasks');
+      else if (existing >= 0 && norm(name) !== norm(purpose.job)) setDraftError('That name is taken');
+      else renameJob(purpose.job, name);
+      return;
+    }
+    const quote = purpose.quote;
+    if (quote) saveJobQuotes([...ref.current.jobQuotes.filter(q => q.quote !== quote.number), { job: name, quote: quote.number }]);
     if (existing >= 0) {
+      if (quote) {
+        say('QUOTE LINKED!');
+        void sync();
+      }
       setJobIndex(existing + 2);
       setScreen('jobs');
       return;
@@ -758,11 +885,11 @@ export default function App() {
     setJobIndex(ref.current.allJobs.length + 2);
     say('NEW JOB! WOO');
     void sync();
-    // straight to the price dial; Back skips it
-    openPrice(name, 'new', 0);
-  }, [openPrice, persistList, say, sync]);
+    // straight to the price dial (set to the quote's price when there is one); Back skips it
+    openPrice(name, 'new', quote ? Math.round(quote.amount) : 0);
+  }, [openPrice, persistList, renameJob, saveJobQuotes, say, sync]);
 
-  const cancelDraft = useCallback(() => setScreen('jobs'), []);
+  const cancelDraft = useCallback(() => setScreen(ref.current.draftFor.mode === 'rename' ? 'tasks' : 'jobs'), []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -831,6 +958,8 @@ export default function App() {
     line = priceEdit?.purpose === 'reopen' ? 'EXTRA WORK $?' : 'HOW MUCH?';
   } else if (screen === 'archive') line = pickPurpose === 'invoice' ? 'INVOICE WHICH JOB?' : pickPurpose === 'summary' ? 'SUMMARY OF WHICH?' : 'REOPEN A JOB?';
   else if (screen === 'office') line = 'PAPERWORK...';
+  else if (screen === 'quotes') line = 'FROM A QUOTE?';
+  else if (screen === 'keyboard' && draftFor.mode === 'rename') line = 'NEW NAME?';
   const graceLeft = pending ? Math.max(0, Math.ceil((GRACE_MS - (now - pending.leftAt)) / 1000)) : 0;
   const graceShown = !!pending && (screen === 'tasks' || screen === 'jobs');
   if (graceShown && !cheering) line = 'PICK IT AGAIN TO RESUME';
@@ -840,7 +969,7 @@ export default function App() {
   }
   if (screen === 'jobs' && !cheering && !graceShown) line = allJobs.length ? 'PICK A JOB!' : 'ADD A JOB!';
 
-  const step = screen === 'jobs' || screen === 'keyboard' || screen === 'archive' || screen === 'office' ? 0 : screen === 'timer' ? 2 : 1;
+  const step = screen === 'jobs' || screen === 'keyboard' || screen === 'archive' || screen === 'office' || screen === 'quotes' ? 0 : screen === 'timer' ? 2 : 1;
   const studioMs = studioIn ? wallNow().getTime() - Date.parse(studioIn) : 0;
   // one colour for the whole state, big enough to read across the shop
   const state: 'running' | 'paused' | 'danger' | 'idle' =
@@ -879,6 +1008,7 @@ export default function App() {
         {screen === 'keyboard' ? (
           <div className="flex flex-1 flex-col px-4 pb-2 pt-2">
             <Keyboard
+              placeholder={draftFor.mode === 'rename' ? 'NEW NAME' : 'NEW JOB NAME'}
               value={draft}
               onChange={update => {
                 setDraft(v => {
@@ -960,9 +1090,10 @@ export default function App() {
                     items={taskMenu.map(t => ({
                       label: t,
                       detail: t === SET_PRICE ? (priceOf(row.name) ? money(priceOf(row.name)!) : 'NONE') : undefined,
-                      tone: t === DELETE_JOB ? 'danger' : t === MARK_DONE || t === SET_PRICE ? 'accent' : 'normal',
+                      tone: t === DELETE_JOB ? 'danger' : t === MARK_DONE || t === SET_PRICE || t === RENAME_JOB ? 'accent' : 'normal',
                     }))}
                     index={taskIndex}
+                    size={row.name.length > 16 ? 4 : 5}
                     onPick={i => {
                       setTaskIndex(i);
                       pickTask(i);
@@ -1010,8 +1141,9 @@ export default function App() {
 
               {screen === 'price' && priceEdit && (
                 <div className="flex flex-1 flex-col">
-                  <Title text={priceEdit.purpose === 'reopen' ? 'Extra work price' : 'Job price'} sub={priceEdit.job} />
-                  <p className="mt-3 text-center text-[64px] font-bold leading-none tabular-nums text-hazard">{money(priceEdit.value)}</p>
+                  <Title text={priceEdit.purpose === 'reopen' ? 'Extra work' : 'Job price'} />
+                  <p className="break-words text-[17px] font-bold uppercase leading-tight text-muted">{priceEdit.job}</p>
+                  <p className="mt-2 text-center text-[64px] font-bold leading-none tabular-nums text-hazard">{money(priceEdit.value)}</p>
                   <div className="mt-5 flex justify-center gap-[8px]">
                     {STEPS.map((st, i) => (
                       <button
@@ -1071,6 +1203,20 @@ export default function App() {
                 </>
               )}
 
+              {screen === 'quotes' && (
+                <>
+                  <Title text="From a quote?" sub={`${openQuotes.length} OPEN`} />
+                  <QuoteList
+                    quotes={openQuotes}
+                    index={Math.min(quoteIndex, openQuotes.length)}
+                    onPick={i => {
+                      setQuoteIndex(i);
+                      pickQuote(i);
+                    }}
+                  />
+                </>
+              )}
+
               {screen === 'office' && (
                 <>
                   <Title text="Office" sub="EMAILED TO YOU" />
@@ -1123,6 +1269,8 @@ export default function App() {
               ? 'TAP KEYS · BACK = CANCEL'
               : screen === 'price'
                 ? 'TURN = $ · PRESS = SAVE'
+                : screen === 'quotes'
+                  ? 'PRESS = PICK · BACK = JOBS'
                 : screen === 'archive' && pickPurpose !== 'archive'
                   ? `PRESS = ${pickPurpose === 'invoice' ? 'INVOICE' : 'SUMMARY'} · BACK = OFFICE`
                   : 'TOP BUTTONS = SEND TO SHEET'}
@@ -1136,9 +1284,10 @@ export default function App() {
 
 function Title({ text, sub }: { text: string; sub?: string }) {
   return (
-    <div className="mb-2 flex items-baseline justify-between gap-3 border-b-[3px] border-edge pb-2">
-      <h1 className="truncate text-[24px] font-bold uppercase leading-tight">{text}</h1>
-      {sub && <span className="shrink-0 text-[15px] uppercase text-muted">{sub}</span>}
+    // a long name wraps (smaller) instead of being cut off; the sub line drops below it when it has to
+    <div className="mb-2 flex shrink-0 flex-wrap items-baseline justify-between gap-x-3 border-b-[3px] border-edge pb-2">
+      <h1 className={`min-w-0 break-words font-bold uppercase leading-tight ${text.length > 16 ? 'text-[19px]' : 'text-[24px]'}`}>{text}</h1>
+      {sub && <span className="ml-auto text-right text-[15px] uppercase text-muted">{sub}</span>}
     </div>
   );
 }
@@ -1155,11 +1304,63 @@ function HourMeter({ ms, on }: { ms: number; on: boolean }) {
   );
 }
 
+// quote names can be long, so each row wraps the whole name instead of cutting it off.
+// three rows show at a time; row size never changes with the selection.
+function QuoteList({ quotes, index, onPick }: { quotes: Quote[]; index: number; onPick: (i: number) => void }) {
+  const size = 3;
+  const items: (Quote | null)[] = [null, ...quotes];
+  const from = Math.max(0, Math.min(index - 1, items.length - size));
+  return (
+    <div className="flex flex-1 flex-col gap-[6px]">
+      {items.slice(from, from + size).map((q, i) => {
+        const at = from + i;
+        const selected = at === index;
+        return (
+          <button
+            type="button"
+            key={q?.number ?? 'none'}
+            onClick={() => onPick(at)}
+            className={`flex shrink-0 gap-2 px-2 py-[7px] text-left font-bold ${selected ? 'bg-hazard text-hazard-ink' : q ? 'text-fg' : 'text-hazard'}`}
+          >
+            <span className="w-[18px] shrink-0 pt-[2px] text-[16px]">{selected ? '▶' : ''}</span>
+            {q ? (
+              <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
+                <span className="break-words text-[17px] uppercase leading-[1.25]">{q.job || q.client || q.number}</span>
+                <span className={`text-[14px] uppercase tabular-nums ${selected ? '' : 'text-muted'}`}>
+                  {[q.amount ? money(q.amount) : '', q.number, q.job && q.client ? q.client : ''].filter(Boolean).join(' · ')}
+                </span>
+              </span>
+            ) : (
+              <span className="flex-1 text-[23px] uppercase leading-[30px]">{NO_QUOTE}</span>
+            )}
+          </button>
+        );
+      })}
+      <div className="mt-auto flex justify-center gap-4 text-[13px] text-dim">
+        {from > 0 && <span>▲ MORE</span>}
+        {from + size < items.length && <span>▼ MORE</span>}
+      </div>
+    </div>
+  );
+}
+
+// Silkscreen is about 0.74em per character. the row is 46px tall: one line at 23px, or two
+// smaller lines, so a long job name is never cut off. size depends on the text, not the selection.
+const LABEL_WIDTH = 330;
+function labelFit(item: MenuItem): string {
+  const room = LABEL_WIDTH - (item.detail ? item.detail.length * 12.6 + 8 : 0);
+  const perLine = (px: number) => Math.floor(room / (px * 0.74));
+  const n = item.label.length;
+  if (n <= perLine(23)) return 'truncate text-[23px]';
+  // two lines, with slack for word wrapping
+  if (n <= perLine(17) * 2 - 4) return 'text-[17px] leading-[1.15]';
+  if (n <= perLine(14) * 2 - 4) return 'text-[14px] leading-[1.15]';
+  return 'text-[12px] leading-[1.1]';
+}
+
 // a game-style menu: the selection moves a cursor and a highlight bar; text size never changes.
-function Menu({ items, index, onPick }: { items: MenuItem[]; index: number; onPick: (i: number) => void }) {
-  const span = 2;
-  const size = span * 2 + 1;
-  const from = Math.max(0, Math.min(index - span, items.length - size));
+function Menu({ items, index, onPick, size = 5 }: { items: MenuItem[]; index: number; onPick: (i: number) => void; size?: number }) {
+  const from = Math.max(0, Math.min(index - Math.floor((size - 1) / 2), items.length - size));
   const visible = items.slice(from, from + size);
   return (
     <div className="flex flex-1 flex-col gap-[6px]">
@@ -1186,7 +1387,7 @@ function Menu({ items, index, onPick }: { items: MenuItem[]; index: number; onPi
             className={`flex h-[46px] shrink-0 items-center gap-2 px-2 text-left text-[23px] font-bold ${tone}`}
           >
             <span className="w-[18px] shrink-0 text-[18px]">{selected ? '▶' : ''}</span>
-            <span className="flex-1 truncate uppercase">{item.label}</span>
+            <span className={`min-w-0 flex-1 break-words uppercase ${labelFit(item)}`}>{item.label}</span>
             {item.detail && <span className="shrink-0 text-[17px] uppercase tabular-nums">{item.detail}</span>}
           </button>
         );
