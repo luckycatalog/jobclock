@@ -1,5 +1,15 @@
 # Jobo
 
+## 0.8.0
+
+- Office > Mark paid: pick a job with an unpaid invoice, then how they paid (Zelle, Venmo, Wire, Cash, Check, Card). The sheet makes a branded payment receipt (LC8-R…), files it in the job folder, logs it and emails it to you.
+- Office > New quote: type the client, what it's for, and dial the price. The sheet makes a branded quote (LC8-Q…), files it in Quotes, logs it and emails it to you. It then shows up under + New job's "From a quote?".
+- Office > Job file (was Job summary): a branded private PDF with the striped yellow mascot: price, hours, $/hr vs your day rate, documents, receipts and the time log, saved in the job folder and emailed with the job's quote, invoice and receipt PDFs.
+- Office > Overdue: unpaid invoices past 14 days (the Office row shows how many). Pick one and a friendly reminder lands in your Gmail drafts, addressed to the client with the invoice attached. Nothing is sent.
+- Office > Close a job: for done jobs that are finished and paid. It leaves Jobo, even the Archive, and its Drive folder moves to Jobs > Closed. The sheet keeps everything; set Status back to Done to bring it back.
+- Add material in a job's task list: dial the cost, then In the price or Add to invoice. It goes on the Receipts tab like a receipt with no photo.
+- Needs the matching sheet script (Code.gs and BrandedPdf.gs).
+
 ## 0.7.2
 
 - Office > Invoice a job is instant again: the sheet script makes the branded invoice PDF right away (same layout as the ones Claude makes), files it in the job's folder, logs it on the Documents tab and emails it to you. Jobo says LC8-1001 EMAILED! When the job has no client name or price, Jobo says so and nothing is numbered.
