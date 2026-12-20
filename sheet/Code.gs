@@ -606,7 +606,12 @@ function onEdit(e) {
     completed.clearContent();
   }
   // Closed files the job's folder in Jobs > Closed; any other status brings it back
-  if (isClosed_(e.value) || isClosed_(e.oldValue)) { try { syncClosedFolders_(); refreshJobChoices_(); } catch (err) {} }
+  if (isClosed_(e.value) || isClosed_(e.oldValue)) {
+    var jobName = String(sheet.getRange(e.range.getRow(), J.job).getValue()).trim();
+    try { syncClosedFolders_(); refreshJobChoices_(); } catch (err) {}
+    if (jobName) jobFileDone_(jobName, false);
+    if (isClosed_(e.value)) soon_('makeClosedJobFiles');
+  }
 }
 
 function hourly() {
@@ -617,6 +622,7 @@ function hourly() {
   fileLinkedQuotes_();
   ensureStatusRule_();
   try { syncClosedFolders_(); } catch (err) { console.error('closed folders: ' + err); }
+  try { makeClosedJobFiles(); } catch (err) { console.error('closed job files: ' + err); }
   try { makeRequestedInvoices_(); } catch (err) { console.error('invoices: ' + err); }
 }
 
@@ -1598,7 +1604,53 @@ function closeJobs_(names) {
   });
   SpreadsheetApp.flush();
   try { syncClosedFolders_(); } catch (err) { console.error('closed folders: ' + err); }
+  names.forEach(function (n) { jobFileDone_(currentName_(n), false); });
+  soon_('makeClosedJobFiles');
   return names;
+}
+
+// ---------- job file when a job closes ----------
+
+// closed jobs that already got their closing job file (Script Properties "closedFiles")
+function jobFileDone_(name, done) {
+  var props = PropertiesService.getScriptProperties();
+  var map = {};
+  try { map = JSON.parse(props.getProperty('closedFiles') || '{}'); } catch (err) {}
+  if (done) map[name.toLowerCase()] = true;
+  else delete map[name.toLowerCase()];
+  props.setProperty('closedFiles', JSON.stringify(map));
+  return map;
+}
+
+// every closed job gets a final job file in its folder (made right after closing; hourly catches up)
+function makeClosedJobFiles() {
+  removeTrigger_('makeClosedJobFiles');
+  var jobs = ss_().getSheetByName(TAB.jobs);
+  if (!jobs || jobs.getLastRow() < 2) return [];
+  var done = {};
+  try { done = JSON.parse(PropertiesService.getScriptProperties().getProperty('closedFiles') || '{}'); } catch (err) {}
+  var made = [];
+  jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues().forEach(function (r) {
+    var name = String(r[J.job - 1]).trim();
+    if (!name || !isClosed_(r[J.status - 1]) || done[name.toLowerCase()]) return;
+    try {
+      made.push(jobFileNow_(name));
+      jobFileDone_(name, true);
+    } catch (err) {
+      console.error('job file ' + name + ': ' + err);
+    }
+  });
+  return made;
+}
+
+// runs a function about a minute from now, so Jobo's sync isn't kept waiting
+function soon_(handler) {
+  try {
+    removeTrigger_(handler);
+    ScriptApp.newTrigger(handler).timeBased().after(60 * 1000).create();
+  } catch (err) {
+    console.error('trigger ' + handler + ': ' + err);
+  }
 }
 
 // a closed job's folder lives in Jobs > Closed; a job that isn't closed has its folder back in Jobs
@@ -1818,6 +1870,14 @@ function overdueDraft_(number) {
   var j = jobRow_(inv.job);
   var to = j ? String(j.r[J.email - 1] || '').trim() : '';
   var client = (j && String(j.r[J.client - 1] || '').trim()) || inv.client || '';
+  reminderDraft_(inv, to, client);
+  out.made = [inv.number];
+  if (!to) out.problems.push('no client email');
+  return out;
+}
+
+// the reminder itself: a Gmail draft (never sent) with the invoice PDF attached when it can be opened
+function reminderDraft_(inv, to, client) {
   var first = client.split(/\s+/)[0] || 'there';
   var sent = asDate_(inv.date);
   var when = sent ? Utilities.formatDate(sent, Session.getScriptTimeZone(), 'MMMM d') : '';
@@ -1837,9 +1897,13 @@ function overdueDraft_(number) {
     // no client email on the Jobs tab: the draft is addressed to you instead; change the To line before sending
     GmailApp.createDraft(reportEmail_(), subject, body, { attachments: files, name: LC8_BIZ.business_name });
   }
-  out.made = [inv.number];
-  if (!to) out.problems.push('no client email');
-  return out;
+}
+
+// run from the editor to see what Overdue makes: a sample reminder draft addressed to you (nothing is sent)
+function testOverdueDraft() {
+  var d = new Date();
+  d.setDate(d.getDate() - 21);
+  reminderDraft_({ number: 'LC8-SAMPLE', job: 'Sample job', amount: 1200, date: d, link: '' }, reportEmail_(), 'Sample Client');
 }
 
 // ---------- materials logged on Jobo ----------

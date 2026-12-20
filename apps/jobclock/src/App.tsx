@@ -1377,7 +1377,7 @@ export default function App() {
                           : confirm.action === 'paid'
                             ? `${(archivedJob(confirm.job)?.unpaidNumbers ?? []).join(', ')} · ${money(archivedJob(confirm.job)?.unpaid ?? 0)}. RECEIPT EMAILED TO YOU.`
                             : confirm.action === 'close'
-                              ? `${(archivedJob(confirm.job)?.unpaid ?? 0) > 0 ? `STILL UNPAID: ${money(archivedJob(confirm.job)?.unpaid ?? 0)}. ` : ''}LEAVES JOBO. FOLDER GOES TO JOBS › CLOSED. SHEET KEEPS IT ALL.`
+                              ? `${(archivedJob(confirm.job)?.unpaid ?? 0) > 0 ? `STILL UNPAID: ${money(archivedJob(confirm.job)?.unpaid ?? 0)}. ` : ''}LEAVES JOBO. A FINAL JOB FILE IS SAVED IN ITS FOLDER, WHICH MOVES TO JOBS › CLOSED.`
                               : confirm.action === 'material'
                                 ? 'ALREADY IN THE JOB PRICE, OR ADD IT TO THE INVOICE?'
                                 : 'MOVES TO THE ARCHIVE. HOURS STAY. YOU CAN REOPEN IT ANYTIME.'}

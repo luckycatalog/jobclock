@@ -1,5 +1,10 @@
 # Jobo
 
+## 0.8.1
+
+- Close a job now saves a final job file in the job's folder (and emails it to you) about a minute after closing, so a closed job's numbers are always on hand. Jobs closed earlier get theirs on the next hourly run. Closing from the sheet's Status column does the same.
+- Needs the matching sheet script.
+
 ## 0.8.0
 
 - Office > Mark paid: pick a job with an unpaid invoice, then how they paid (Zelle, Venmo, Wire, Cash, Check, Card). The sheet makes a branded payment receipt (LC8-R…), files it in the job folder, logs it and emails it to you.
