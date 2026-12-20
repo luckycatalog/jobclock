@@ -1,7 +1,7 @@
 {
   "$schema": "https://apps.bridgething.com/schemas/catalog/v1.json",
   "schema": "catalog.v1",
-  "updated_at": "2026-12-20T17:50:22.628Z",
+  "updated_at": "2026-12-20T18:00:05.008Z",
   "repo": {
     "name": "Layson Studio",
     "description": "Shop tools by Layson Studio.",
@@ -22,6 +22,20 @@
       "homepage": "https://github.com/luckycatalog/jobclock",
       "source": "https://github.com/luckycatalog/jobclock",
       "versions": [
+        {
+          "version": "0.9.4",
+          "released_at": "2026-12-20T18:00:04.987Z",
+          "download": {
+            "url": "https://luckycatalog.github.io/jobclock/r/01a28a63-ea9b-7aa1-8901-ad219c4153c6/0.9.4.zip",
+            "size": 114537,
+            "sha256": "f18b04426d29d14b9080a143c54f40dccd3d207d6048585e765fd0e28ac7bfc0"
+          },
+          "permissions": [
+            "net.fetch"
+          ],
+          "min_libbridgething_version": "0.17.1",
+          "changelog": "- A job made from a quote that asked for a deposit gets that deposit on its own: no deposit invoice to make or send. When the money comes in, Office > Mark paid lists it as DEPOSIT and the client gets a receipt \"for your deposit on quote LC8-Q…\". The final invoice subtracts it.\n- Mark paid on an active job shows what is owed (it showed $0).\n- Needs the matching sheet script."
+        },
         {
           "version": "0.9.3",
           "released_at": "2026-12-20T17:50:22.173Z",
