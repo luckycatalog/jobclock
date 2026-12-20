@@ -1,7 +1,7 @@
 {
   "$schema": "https://apps.bridgething.com/schemas/catalog/v1.json",
   "schema": "catalog.v1",
-  "updated_at": "2026-12-20T20:02:51.491Z",
+  "updated_at": "2026-12-20T21:09:39.082Z",
   "repo": {
     "name": "Layson Studio",
     "description": "Shop tools by Layson Studio.",
@@ -22,6 +22,20 @@
       "homepage": "https://github.com/luckycatalog/jobclock",
       "source": "https://github.com/luckycatalog/jobclock",
       "versions": [
+        {
+          "version": "0.10.1",
+          "released_at": "2026-12-20T21:09:39.057Z",
+          "download": {
+            "url": "https://luckycatalog.github.io/jobclock/r/01a28a63-ea9b-7aa1-8901-ad219c4153c6/0.10.1.zip",
+            "size": 115304,
+            "sha256": "31c41db52e2e54c1cdcb922c9452ed8e6451ad0491c7886b89abc30e78f3ea69"
+          },
+          "permissions": [
+            "net.fetch"
+          ],
+          "min_libbridgething_version": "0.17.1",
+          "changelog": "- Office > Mark paid also lists quotes waiting on their deposit (marked QUOTE). Pick one and how they paid: the quote becomes the job (folder, client, price, quote link) and the deposit receipt is made, all in one go. Quotes with no deposit still start with + New job.\n- Needs the matching sheet script."
+        },
         {
           "version": "0.10.0",
           "released_at": "2026-12-20T20:02:51.469Z",
