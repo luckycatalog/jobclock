@@ -1,5 +1,12 @@
 # Jobo
 
+## 0.9.2
+
+- Add material now asks what you bought (on-screen keyboard), then "Got a receipt?": Will send it or No receipt. Every material has date, job, amount and what it was for your taxes.
+- Will send it: send the photo or PDF later by the Siri Receipt shortcut or by email (same job and amount) and it fills in that same row, no double count. No receipt: the row says so and the log is the record.
+- The sheet script also takes forwarded receipt emails at your +receipts address, and the Receipts tab has new What was bought and Receipt columns (Photo, PDF, Email, No receipt, Pending).
+- Needs the matching sheet script.
+
 ## 0.9.1
 
 - Office > Mark paid now lists active jobs too, so a deposit (or change order) can be marked paid before the job is done. The deposit receipt says "Deposit paid" instead of "Paid in full".
