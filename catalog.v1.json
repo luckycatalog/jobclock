@@ -1,7 +1,7 @@
 {
   "$schema": "https://apps.bridgething.com/schemas/catalog/v1.json",
   "schema": "catalog.v1",
-  "updated_at": "2026-12-19T18:30:53.875Z",
+  "updated_at": "2026-12-20T01:16:31.536Z",
   "repo": {
     "name": "Layson Studio",
     "description": "Shop tools by Layson Studio.",
@@ -22,6 +22,20 @@
       "homepage": "https://github.com/luckycatalog/jobclock",
       "source": "https://github.com/luckycatalog/jobclock",
       "versions": [
+        {
+          "version": "0.6.5",
+          "released_at": "2026-12-20T01:16:31.443Z",
+          "download": {
+            "url": "https://luckycatalog.github.io/jobclock/r/01a28a63-ea9b-7aa1-8901-ad219c4153c6/0.6.5.zip",
+            "size": 110406,
+            "sha256": "a663ba84cd4768e7ea632076aba3c5acbe9ac0b07de76e5bff48e799539ba5d2"
+          },
+          "permissions": [
+            "net.fetch"
+          ],
+          "min_libbridgething_version": "0.17.1",
+          "changelog": "- The timer keeps counting up for the whole sitting. It still sends time to the sheet every hour behind the scenes, but the clock on screen no longer starts over.\n- Office order: Invoice a job, Week summary, Job summary."
+        },
         {
           "version": "0.6.4",
           "released_at": "2026-12-19T18:30:53.686Z",
