@@ -1,5 +1,11 @@
 # Jobo
 
+## 0.9.3
+
+- New quote: after the price, pick No deposit, 25%, 33%, 50% or Pay in full. With a deposit, the quote shows the amount and how to pay it (Zelle at the amount, Venmo with its fee), so the client can book without another email.
+- Office > Deposit adds Pay in full (100%).
+- Needs the matching sheet script.
+
 ## 0.9.2
 
 - Add material now asks what you bought (on-screen keyboard), then "Got a receipt?": Will send it or No receipt. Every material has date, job, amount and what it was for your taxes.
