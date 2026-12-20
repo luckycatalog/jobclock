@@ -5,7 +5,7 @@
  *   - receives time logged on the Car Thing (and jobs you add there) into the Log and Jobs tabs
  *   - keeps a receipt form for material receipts, with a yes/no for adding them to the invoice
  *   - Sunday 7pm: weekly report (Monday to Sunday) emailed to you and written to the Weekly tab
- *   - Jobo Office > Invoice a job: makes the branded invoice PDF (BrandedPdf.gs), files and logs it, emails it to you
+ *   - Jobo Office > Invoice a job: makes the branded invoice PDF (BrandedPdf.gs), files and logs it, makes a Gmail draft to the client (never sent) and emails you the PDF with a link to the draft; quotes, receipts, change orders and deposits do the same
  *   - every job gets its own Drive folder in Jobs (hourly, and right away for jobs added on Jobo)
  *   - quotes: Jobo offers open quotes (Documents tab) when adding a job; the Quote column links them,
  *     and the quote's PDF moves into the job's folder. You can also type a quote number into the Quote column.
@@ -1385,17 +1385,10 @@ function makeRequestedInvoices_(onlyJob) {
       if (x.number) made.push(x);
       else res.problems.push(x.problem);
     });
-    if (made.length) {
-      MailApp.sendEmail({
-        to: reportEmail_(),
-        subject: made.length === 1 ? 'Invoice ready: ' + made[0].job + ' ' + made[0].number : made.length + ' invoices ready',
-        htmlBody: '<p>' + made.map(function (m) {
-          return '<b>' + escape_(m.number) + '</b> · ' + escape_(m.job) + ' · ' + escape_(m.total) + ' · <a href="' + m.url + '">PDF in Drive</a> (filed to ' + escape_(m.folder) + ')' + (m.note ? '<br><i>' + escape_(m.note) + '</i>' : '');
-        }).join('</p><p>') + '</p><p>Nothing was sent to the client.</p>',
-        attachments: made.map(function (m) { return m.blob; })
-      });
-      res.made = made.map(function (m) { return m.number; });
-    }
+    made.forEach(function (m) {
+      docDraft_({ kind: 'Invoice', number: m.number, title: m.job, client: m.client, to: m.email, amount: m.amount, blob: m.blob, url: m.url, folder: m.folder, note: m.note });
+    });
+    if (made.length) res.made = made.map(function (m) { return m.number; });
     return res;
   } finally {
     lock.releaseLock();
@@ -1481,7 +1474,7 @@ function makeInvoice_(jobs, row, r, extra, assets) {
   jobs.getRange(row, col).setFormula('=HYPERLINK("' + file.getUrl() + '","' + number + '")');
   SpreadsheetApp.flush();
 
-  return { number: number, job: title, total: '$' + total.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','), url: file.getUrl(), folder: folder.getName(), blob: blob,
+  return { number: number, job: title, client: client, email: String(r[J.email - 1] || '').trim(), amount: total, total: '$' + total.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','), url: file.getUrl(), folder: folder.getName(), blob: blob,
     note: skipped.length ? 'Receipt photos not attached (only JPEG/PNG can go in the PDF): ' + skipped.join(', ') : '' };
 }
 
@@ -1866,15 +1859,11 @@ function markPaid_(name, method) {
       documentsTab_().appendRow([n.number, 'Receipt', date, j.name, client, paidTotal, inv.number, file.getUrl(), 'Paid' + (method ? ' by ' + method : '') + '. Made from Jobo']);
       j.jobs.getRange(j.row, J.paid).setFormula('=HYPERLINK("' + file.getUrl() + '","' + n.number + ' ' + date + '")');
       SpreadsheetApp.flush();
-      made.push({ number: n.number, invoice: inv.number, total: money_(paidTotal), url: file.getUrl(), folder: folder.getName(), blob: blob });
+      made.push({ number: n.number, invoice: inv.number, amount: paidTotal, total: money_(paidTotal), url: file.getUrl(), folder: folder.getName(), blob: blob });
     });
-    MailApp.sendEmail({
-      to: reportEmail_(),
-      subject: 'Paid: ' + j.name + ' ' + made.map(function (m) { return m.number; }).join(', '),
-      htmlBody: '<p>' + made.map(function (m) {
-        return '<b>' + escape_(m.number) + '</b> · receipt for ' + escape_(m.invoice) + ' · ' + escape_(m.total) + (method ? ' by ' + escape_(method) : '') + ' · <a href="' + m.url + '">PDF in Drive</a> (filed to ' + escape_(m.folder) + ')';
-      }).join('</p><p>') + '</p><p>Nothing was sent to the client.</p>',
-      attachments: made.map(function (m) { return m.blob; })
+    made.forEach(function (m) {
+      docDraft_({ kind: 'Receipt', number: m.number, invoice: m.invoice, title: j.name, line: 'receipt for ' + m.invoice + (method ? ', paid by ' + method : ''),
+        client: client, to: String(j.r[J.email - 1] || '').trim(), amount: m.amount, blob: m.blob, url: m.url, folder: m.folder });
     });
     out.made = made.map(function (m) { return m.number; });
     return out;
@@ -1913,12 +1902,8 @@ function makeQuote_(q) {
     n.commit();
     documentsTab_().appendRow([n.number, 'Quote', date, '', client, price, '', file.getUrl(), title]);
     SpreadsheetApp.flush();
-    MailApp.sendEmail({
-      to: reportEmail_(), subject: 'Quote ready: ' + client + ' ' + n.number,
-      htmlBody: '<p><b>' + escape_(n.number) + '</b> · ' + escape_(client) + ' · ' + escape_(title) + ' · ' + escape_(money_(price)) + ' · <a href="' + file.getUrl() + '">PDF in Drive</a> (filed to Quotes)</p>' +
-        '<p>When it turns into a job, pick it under + New job on Jobo and the PDF moves into the job\'s folder. Nothing was sent to the client.</p>',
-      attachments: [blob]
-    });
+    docDraft_({ kind: 'Quote', number: n.number, title: title, client: client, to: clientEmail_(client), amount: price, blob: blob, url: file.getUrl(), folder: 'Quotes',
+      note: 'When it turns into a job, pick it under + New job on Jobo and the PDF moves into the job\'s folder.' });
     out.made = [n.number];
     return out;
   } finally {
@@ -1966,7 +1951,8 @@ function reminderDraft_(inv, to, client) {
 }
 
 // a Gmail draft (never sent), then an email to you so it doesn't sit unnoticed in Drafts
-function makeDraft_(to, subject, body, files, what) {
+function makeDraft_(to, subject, body, files, what, extra) {
+  extra = extra || {};
   var draft, addressed = to;
   try {
     draft = GmailApp.createDraft(to, subject, body, { attachments: files, name: LC8_BIZ.business_name });
@@ -1978,13 +1964,71 @@ function makeDraft_(to, subject, body, files, what) {
   }
   var link = 'https://mail.google.com/mail/u/0/#drafts';
   try { link += '?compose=' + draft.getMessage().getId(); } catch (err) {}
-  MailApp.sendEmail({
-    to: reportEmail_(), subject: 'Draft ready: ' + what,
-    htmlBody: '<p>A draft is waiting in Gmail: <b>' + escape_(subject) + '</b>.</p><p>' +
+  var notice = {
+    to: reportEmail_(), subject: (extra.subject || 'Draft ready') + ': ' + what,
+    htmlBody: (extra.html || '') + '<p>A draft is waiting in Gmail: <b>' + escape_(subject) + '</b>.</p><p>' +
       (addressed ? 'To: ' + escape_(addressed) + '.' : '<b>No client email on file</b>, so it\'s addressed to you. Change the To line before sending.') +
-      '</p><p><a href="' + link + '">Open the draft</a>. Nothing was sent.</p>'
-  });
+      '</p><p><a href="' + link + '">Open the draft</a>. Nothing was sent to the client.</p>'
+  };
+  if (extra.attach) notice.attachments = files;
+  MailApp.sendEmail(notice);
   return draft;
+}
+
+// a client document (invoice, quote, receipt): Gmail draft to the client with the PDF, and one email to you
+// with the same PDF to review and a link to the draft. Never sends to the client.
+// d: { kind: 'Invoice', number, title, client, to, amount, blob, url, folder, note, line }
+function docDraft_(d) {
+  var first = String(d.client || '').split(/\s+/)[0] || 'there';
+  var owner = String(LC8_BIZ.owner || '').split(' ')[0] || '';
+  var sign = 'Thanks,\n' + owner + '\n' + LC8_BIZ.business_name + ' · ' + LC8_BIZ.phone;
+  var subject, msg;
+  if (d.kind === 'Quote') {
+    subject = 'Quote ' + d.number + ': ' + d.title;
+    msg = 'Attached is quote ' + d.number + ' for ' + d.title + ' (' + money_(d.amount) + '). Let me know if you have any questions, or if you\'d like to go ahead.\n\n';
+  } else if (d.kind === 'Receipt') {
+    subject = 'Receipt ' + d.number + ': ' + d.title;
+    msg = 'Thank you for your payment. Attached is receipt ' + d.number + (d.invoice ? ' for invoice ' + d.invoice : '') + ' (' + money_(d.amount) + ' received).\n\n';
+  } else {
+    subject = 'Invoice ' + d.number + ': ' + d.title;
+    var pay = payInstructions_(settingsMap_(), d.amount);
+    msg = 'Attached is invoice ' + d.number + ' for ' + (d.line || d.title) + ' (' + money_(d.amount) + ').\n\n' + (pay ? 'How to pay:\n' + pay + '\n\n' : '');
+  }
+  var body = 'Hi ' + first + ',\n\n' + msg + sign;
+  var html = '<p><b>' + escape_(d.number) + '</b> · ' + escape_(d.line || d.title) + ' · ' + escape_(money_(d.amount)) +
+    (d.url ? ' · <a href="' + d.url + '">PDF in Drive</a>' : '') + (d.folder ? ' (filed to ' + escape_(d.folder) + ')' : '') + '</p>' +
+    (d.note ? '<p><i>' + escape_(d.note) + '</i></p>' : '') + '<p>The PDF is attached so you can check it first.</p>';
+  try {
+    makeDraft_(d.to || '', subject, body, [d.blob], d.number + ' · ' + (d.client || d.title) + ' · ' + money_(d.amount), { subject: d.kind + ' ready', html: html, attach: true });
+  } catch (err) {
+    // no draft (bad address, Gmail down): still send you the PDF
+    MailApp.sendEmail({ to: reportEmail_(), subject: d.kind + ' ready (no draft): ' + d.title + ' ' + d.number,
+      htmlBody: html + '<p>The client draft could not be made (' + escape_(String(err && err.message || err)) + ').</p>', attachments: [d.blob] });
+  }
+}
+
+// run from the editor: a sample invoice draft addressed to you, plus the review email (nothing is logged or sent to a client)
+function testClientDraft() {
+  var assets = brandAssets_();
+  var settings = settingsMap_();
+  var spec = { type: 'invoice', number: 'LC8-SAMPLE', date: today_(), job: 'Sample job', client: { name: 'Sample Client' }, items: [{ description: 'Sample job', amount: 1000 }],
+    payment_terms: String(settings['Payment terms'] || ''), payment_instructions: payInstructions_(settings, 1000) };
+  docDraft_({ kind: 'Invoice', number: 'LC8-SAMPLE', title: 'Sample job', client: 'Sample Client', to: reportEmail_(), amount: 1000,
+    blob: pdfBlob_(lc8DocPdf_(assets.jsPDF, assets, spec), 'Sample invoice.pdf'), note: 'Test from the sheet script. Nothing was logged.' });
+}
+
+// a client's email from any Jobs row with the same client name (for quotes, which have no job yet)
+function clientEmail_(client) {
+  var key = String(client || '').trim().toLowerCase();
+  if (!key) return '';
+  var jobs = ss_().getSheetByName(TAB.jobs);
+  if (!jobs || jobs.getLastRow() < 2) return '';
+  var found = '';
+  jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues().forEach(function (r) {
+    var e = String(r[J.email - 1] || '').trim();
+    if (e && String(r[J.client - 1] || '').trim().toLowerCase() === key) found = e;
+  });
+  return found;
 }
 
 // run from the editor to see what Overdue makes: a sample reminder draft addressed to you (nothing is sent)
@@ -2139,11 +2183,7 @@ function makeExtraInvoice_(name, line, amount, notes, col, kind) {
     if (have) j.jobs.getRange(j.row, col).setValue(have + ', ' + n.number);
     else j.jobs.getRange(j.row, col).setFormula('=HYPERLINK("' + file.getUrl() + '","' + n.number + '")');
     SpreadsheetApp.flush();
-    MailApp.sendEmail({
-      to: reportEmail_(), subject: kind + ' invoice ready: ' + j.name + ' ' + n.number,
-      htmlBody: '<p><b>' + escape_(n.number) + '</b> · ' + escape_(line) + ' · ' + escape_(money_(amount)) + ' · <a href="' + file.getUrl() + '">PDF in Drive</a> (filed to ' + escape_(folder.getName()) + ')</p><p>Nothing was sent to the client.</p>',
-      attachments: [blob]
-    });
+    docDraft_({ kind: 'Invoice', number: n.number, title: j.name, line: line, client: client, to: String(j.r[J.email - 1] || '').trim(), amount: amount, blob: blob, url: file.getUrl(), folder: folder.getName() });
     out.made = [n.number];
     return out;
   } finally {
