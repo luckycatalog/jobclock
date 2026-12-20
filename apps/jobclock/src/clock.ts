@@ -21,6 +21,14 @@ export interface Session {
   accumulatedMs: number;
   // monotonic ms when the current running stretch began, null while paused
   runningSince: number | null;
+  // already sent to the sheet during this sitting (hourly checkpoints, send-to-sheet),
+  // so the clock on screen keeps counting up instead of starting over
+  loggedMs?: number;
+}
+
+// what the timer screen shows: the whole sitting, logged or not
+export function shownMs(s: Session, now: number): number {
+  return (s.loggedMs ?? 0) + elapsedMs(s, now);
 }
 
 export interface Pending {

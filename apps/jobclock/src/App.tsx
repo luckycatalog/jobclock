@@ -3,6 +3,7 @@ import {
   GRACE_MS,
   SHOP,
   elapsedMs,
+  shownMs,
   formatClock,
   formatHours,
   leave,
@@ -116,8 +117,8 @@ const ARCHIVE = 'Archive';
 const OFFICE = 'Office';
 const STEPS = [1, 10, 50, 500];
 const OFFICE_ITEMS: { label: string; action: 'report' | PickPurpose }[] = [
-  { label: 'Week summary', action: 'report' },
   { label: 'Invoice a job', action: 'invoice' },
+  { label: 'Week summary', action: 'report' },
   { label: 'Job summary', action: 'summary' },
 ];
 const CONFIRM_OPTIONS: Record<Confirm['action'], string[]> = {
@@ -428,7 +429,7 @@ export default function App() {
       const s = ref.current.session;
       if (s && elapsedMs(s, now) >= CHECKPOINT_MS) {
         enqueue(toEntry(s, now, newId(), today(), wallNow().toISOString()));
-        const rest: Session = { ...s, accumulatedMs: 0, runningSince: s.runningSince === null ? null : now };
+        const rest: Session = { ...s, loggedMs: (s.loggedMs ?? 0) + elapsedMs(s, now), accumulatedMs: 0, runningSince: s.runningSince === null ? null : now };
         ref.current.session = rest;
         setSession(rest);
       }
@@ -478,7 +479,7 @@ export default function App() {
     const s = ref.current.session;
     if (s && elapsedMs(s, now) >= 10_000) {
       enqueue(toEntry(s, now, newId(), today(), wallNow().toISOString()));
-      const rest: Session = { ...s, accumulatedMs: 0, runningSince: s.runningSince === null ? null : now };
+      const rest: Session = { ...s, loggedMs: (s.loggedMs ?? 0) + elapsedMs(s, now), accumulatedMs: 0, runningSince: s.runningSince === null ? null : now };
       ref.current.session = rest;
       setSession(rest);
     }
@@ -1091,8 +1092,8 @@ export default function App() {
                     <span className="bg-hazard px-2 py-1 text-[20px] font-bold text-hazard-ink">{session.task.toUpperCase()}</span>
                     {session.kind === 'shop' && <span className="text-[15px] text-muted">NOT BILLED</span>}
                   </div>
-                  <p className="mt-5 text-[54px] font-bold leading-none tabular-nums">{formatClock(elapsedMs(session, now))}</p>
-                  <HourMeter ms={elapsedMs(session, now)} on={!paused} />
+                  <p className="mt-5 text-[54px] font-bold leading-none tabular-nums">{formatClock(shownMs(session, now))}</p>
+                  <HourMeter ms={shownMs(session, now)} on={!paused} />
                   <p className="mt-auto pb-1 text-[17px] text-muted">
                     {session.kind === 'shop' ? 'SHOP TOTAL' : 'JOB TOTAL'}{' '}
                     <span className="font-bold text-fg">{formatHours(totalFor(session.job)).toUpperCase()}</span>

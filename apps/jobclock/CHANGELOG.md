@@ -1,5 +1,10 @@
 # Jobo
 
+## 0.6.5
+
+- The timer keeps counting up for the whole sitting. It still sends time to the sheet every hour behind the scenes, but the clock on screen no longer starts over.
+- Office order: Invoice a job, Week summary, Job summary.
+
 ## 0.6.4
 
 - Archive (on the job list) goes straight to Reopen again.
