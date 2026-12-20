@@ -1,7 +1,7 @@
 {
   "$schema": "https://apps.bridgething.com/schemas/catalog/v1.json",
   "schema": "catalog.v1",
-  "updated_at": "2026-12-20T16:02:22.467Z",
+  "updated_at": "2026-12-20T17:01:20.638Z",
   "repo": {
     "name": "Layson Studio",
     "description": "Shop tools by Layson Studio.",
@@ -22,6 +22,20 @@
       "homepage": "https://github.com/luckycatalog/jobclock",
       "source": "https://github.com/luckycatalog/jobclock",
       "versions": [
+        {
+          "version": "0.9.1",
+          "released_at": "2026-12-20T17:01:20.622Z",
+          "download": {
+            "url": "https://luckycatalog.github.io/jobclock/r/01a28a63-ea9b-7aa1-8901-ad219c4153c6/0.9.1.zip",
+            "size": 114122,
+            "sha256": "52f3a74faff400f1e964d8169dd6792457870693dc68a25fee554f6997aef99e"
+          },
+          "permissions": [
+            "net.fetch"
+          ],
+          "min_libbridgething_version": "0.17.1",
+          "changelog": "- Office > Mark paid now lists active jobs too, so a deposit (or change order) can be marked paid before the job is done. The deposit receipt says \"Deposit paid\" instead of \"Paid in full\".\n- Needs the matching sheet script."
+        },
         {
           "version": "0.9.0",
           "released_at": "2026-12-20T16:02:21.955Z",
