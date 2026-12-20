@@ -26,7 +26,7 @@ import Mascot, { type Mood } from './Mascot';
 
 type Screen = 'jobs' | 'tasks' | 'timer' | 'keyboard' | 'confirm' | 'price' | 'archive' | 'office' | 'quotes';
 type RowKind = Kind | 'new' | 'sync' | 'studio' | 'archive' | 'office';
-type Confirm = { action: 'delete' | 'done' | 'reopen' | 'archived' | 'paid' | 'close' | 'material' | 'receipt' | 'deposit'; job: string; bill?: boolean; what?: string };
+type Confirm = { action: 'delete' | 'done' | 'reopen' | 'archived' | 'paid' | 'close' | 'material' | 'receipt' | 'deposit' | 'quoteDeposit'; job: string; bill?: boolean; what?: string; amount?: number; client?: string };
 
 interface Job {
   name: string;
@@ -127,7 +127,7 @@ interface OfficeRequest {
   job?: string;
   method?: string;
   invoice?: string;
-  quote?: { client: string; title: string; price: number };
+  quote?: { client: string; title: string; price: number; deposit?: number };
   change?: { title: string; price: number };
   percent?: number;
 }
@@ -227,7 +227,7 @@ const OFFICE = 'Office';
 const STEPS = [1, 10, 50, 500];
 const ADD_MATERIAL = 'Add material';
 const LOG_MILES = 'Log miles';
-const DEPOSIT_PERCENTS = [25, 33, 50];
+const DEPOSIT_PERCENTS = [25, 33, 50, 100];
 const OFFICE_ITEMS: { label: string; action: 'report' | 'quote' | PickPurpose }[] = [
   { label: 'Invoice a job', action: 'invoice' },
   { label: 'Mark paid', action: 'paid' },
@@ -249,7 +249,8 @@ const CONFIRM_OPTIONS: Record<Confirm['action'], string[]> = {
   close: ['Keep it', 'Close job'],
   material: ['In the price', 'Add to invoice'],
   receipt: ['Will send it', 'No receipt'],
-  deposit: DEPOSIT_PERCENTS.map(p => `${p}% deposit`),
+  deposit: DEPOSIT_PERCENTS.map(p => (p === 100 ? 'Pay in full' : `${p}% deposit`)),
+  quoteDeposit: ['No deposit', ...DEPOSIT_PERCENTS.map(p => (p === 100 ? 'Pay in full' : `${p}% deposit`))],
 };
 const PICK_TITLE: Record<PickPurpose, string> = {
   archive: 'Archive',
@@ -888,6 +889,10 @@ export default function App() {
         request({ run: 'deposit', job: c.job, percent: DEPOSIT_PERCENTS[choice] ?? 0 });
         return;
       }
+      if (c.action === 'quoteDeposit') {
+        request({ run: 'quote', quote: { client: c.client ?? '', title: c.job, price: c.amount ?? 0, deposit: choice > 0 ? DEPOSIT_PERCENTS[choice - 1] ?? 0 : 0 } });
+        return;
+      }
       if (c.action === 'paid') {
         request({ run: 'paid', job: c.job, method: PAY_METHODS[choice] ?? '' });
         return;
@@ -1002,7 +1007,10 @@ export default function App() {
         request({ run: 'change', job: pe.job, change: { title: d.mode === 'change' ? ref.current.draft.trim() : '', price: pe.value } });
       } else if (pe.purpose === 'quote') {
         const d = ref.current.draftFor;
-        request({ run: 'quote', quote: { client: d.mode === 'quoteItem' ? d.client : '', title: pe.job, price: pe.value } });
+        // next: put a deposit (and how to pay it) on the quote, or not
+        setConfirm({ action: 'quoteDeposit', job: pe.job, amount: pe.value, client: d.mode === 'quoteItem' ? d.client : '' });
+        setConfirmIndex(0);
+        setScreen('confirm');
       } else {
         ref.current.materialAmount = pe.value;
         setMaterialAmount(pe.value);
@@ -1110,7 +1118,7 @@ export default function App() {
       setScreen('jobs');
     } else if (sc === 'confirm') {
       const act = ref.current.confirm?.action;
-      setScreen(act === 'reopen' || act === 'archived' || act === 'paid' || act === 'close' || act === 'deposit' ? 'archive' : 'tasks');
+      setScreen(act === 'quoteDeposit' ? 'office' : act === 'reopen' || act === 'archived' || act === 'paid' || act === 'close' || act === 'deposit' ? 'archive' : 'tasks');
     } else if (sc === 'archive') {
       setScreen(ref.current.pickPurpose === 'archive' ? 'jobs' : 'office');
     } else if (sc === 'office' || sc === 'quotes') {
@@ -1300,6 +1308,8 @@ export default function App() {
                     ? 'GOT A RECEIPT?'
                   : confirm?.action === 'deposit'
                     ? 'HOW MUCH UP FRONT?'
+                  : confirm?.action === 'quoteDeposit'
+                    ? 'DEPOSIT ON THE QUOTE?'
                   : 'ALL DONE?';
   } else if (screen === 'price') {
     mood = 'happy';
@@ -1478,6 +1488,8 @@ export default function App() {
                                   ? `Material ${money(materialAmount)}`
                                   : confirm.action === 'deposit'
                                     ? 'Deposit'
+                                  : confirm.action === 'quoteDeposit'
+                                    ? `Quote ${money(confirm.amount ?? 0)}`
                                   : 'Mark done?'
                     }
                   />
@@ -1499,13 +1511,15 @@ export default function App() {
                                   ? 'SEND THE PHOTO OR PDF BY SIRI OR EMAIL, SAME JOB AND AMOUNT. NO RECEIPT? THIS LOG IS THE RECORD.'
                                 : confirm.action === 'deposit'
                                   ? `PRICE ${money(priceOf(confirm.job) ?? archivedJob(confirm.job)?.price ?? 0)}. THE FINAL INVOICE SUBTRACTS IT.`
+                                : confirm.action === 'quoteDeposit'
+                                  ? 'A DEPOSIT PUTS THE AMOUNT AND ZELLE / VENMO ON THE QUOTE.'
                                 : 'MOVES TO THE ARCHIVE. HOURS STAY. YOU CAN REOPEN IT ANYTIME.'}
                   </p>
                   <Menu
-                    size={confirm.action === 'paid' ? 3 : 5}
+                    size={confirm.action === 'paid' || confirm.action === 'quoteDeposit' || confirm.action === 'deposit' ? 3 : 5}
                     items={CONFIRM_OPTIONS[confirm.action].map((label, i) => ({
                       label,
-                      tone: confirm.action === 'paid' || confirm.action === 'material' || confirm.action === 'receipt' ? 'accent' : i === 0 ? 'normal' : confirm.action === 'delete' ? 'danger' : 'accent',
+                      tone: confirm.action === 'paid' || confirm.action === 'material' || confirm.action === 'receipt' || confirm.action === 'quoteDeposit' ? 'accent' : i === 0 ? 'normal' : confirm.action === 'delete' ? 'danger' : 'accent',
                     }))}
                     index={confirmIndex}
                     onPick={i => {
@@ -1547,7 +1561,7 @@ export default function App() {
                       {priceEdit.purpose === 'new' ? 'SKIP' : 'CANCEL'}
                     </button>
                     <button type="button" onClick={() => savePrice()} className="h-[46px] flex-1 bg-ok text-[19px] font-bold text-bg">
-                      {priceEdit.purpose === 'quote' ? 'MAKE QUOTE' : priceEdit.purpose === 'change' ? 'INVOICE IT' : priceEdit.purpose === 'material' ? 'NEXT' : 'SAVE'}
+                      {priceEdit.purpose === 'change' ? 'INVOICE IT' : priceEdit.purpose === 'material' || priceEdit.purpose === 'quote' ? 'NEXT' : 'SAVE'}
                     </button>
                   </div>
                 </div>

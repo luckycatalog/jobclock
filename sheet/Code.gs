@@ -2103,14 +2103,23 @@ function makeQuote_(q) {
     var n = nextNumber_('Quote prefix', 'Next quote number', 'LC8-Q', 1001);
     var date = today_();
     var spec = { type: 'quote', number: n.number, date: date, job: title, client: { name: client }, items: [{ description: title, amount: price }] };
+    // optional deposit on the quote: the amount and how to pay it, so the client can book without another email
+    var pct = Number(q.deposit) || 0, deposit = 0;
+    if (pct > 0 && pct <= 100) {
+      deposit = Math.round(price * pct) / 100;
+      spec.deposit_note = pct === 100
+        ? 'Payment in full (' + money_(deposit) + ') books the job.'
+        : 'A ' + pct + '% deposit (' + money_(deposit) + ') books the job. The deposit comes off the final invoice.';
+      spec.payment_instructions = payInstructions_(settingsMap_(), deposit);
+    }
     var fileName = date + ' ' + client + ' - Quote ' + n.number + '.pdf';
     var blob = pdfBlob_(lc8DocPdf_(assets.jsPDF, assets, spec), fileName);
     var biz = String(getSetting_('Business name') || 'Lucky Catalog 8');
     var file = child_(child_(DriveApp.getRootFolder(), biz), 'Quotes').createFile(blob);
     n.commit();
-    documentsTab_().appendRow([n.number, 'Quote', date, '', client, price, '', file.getUrl(), title]);
+    documentsTab_().appendRow([n.number, 'Quote', date, '', client, price, '', file.getUrl(), title + (deposit ? ' | ' + pct + '% deposit ' + money_(deposit) : '')]);
     SpreadsheetApp.flush();
-    docDraft_({ kind: 'Quote', number: n.number, title: title, client: client, to: clientEmail_(client), amount: price, blob: blob, url: file.getUrl(), folder: 'Quotes',
+    docDraft_({ kind: 'Quote', number: n.number, title: title, client: client, to: clientEmail_(client), amount: price, deposit: deposit, depositPct: pct, blob: blob, url: file.getUrl(), folder: 'Quotes',
       note: 'When it turns into a job, pick it under + New job on Jobo and the PDF moves into the job\'s folder.' });
     out.made = [n.number];
     return out;
@@ -2194,6 +2203,10 @@ function docDraft_(d) {
   if (d.kind === 'Quote') {
     subject = 'Quote ' + d.number + ': ' + d.title;
     msg = 'Attached is quote ' + d.number + ' for ' + d.title + ' (' + money_(d.amount) + '). Let me know if you have any questions, or if you\'d like to go ahead.\n\n';
+    if (d.deposit) {
+      var dpay = payInstructions_(settingsMap_(), d.deposit);
+      msg += (d.depositPct === 100 ? 'To book it, payment in full is ' : 'To book it, the ' + d.depositPct + '% deposit is ') + money_(d.deposit) + '.\n\n' + (dpay ? 'How to pay:\n' + dpay + '\n\n' : '');
+    }
   } else if (d.kind === 'Receipt') {
     subject = 'Receipt ' + d.number + ': ' + d.title;
     msg = 'Thank you for your payment. Attached is receipt ' + d.number + (d.invoice ? ' for invoice ' + d.invoice : '') + ' (' + money_(d.amount) + ' received).\n\n';
@@ -2203,7 +2216,7 @@ function docDraft_(d) {
     msg = 'Attached is invoice ' + d.number + ' for ' + (d.line || d.title) + ' (' + money_(d.amount) + ').\n\n' + (pay ? 'How to pay:\n' + pay + '\n\n' : '');
   }
   var body = 'Hi ' + first + ',\n\n' + msg + sign;
-  var html = '<p><b>' + escape_(d.number) + '</b> · ' + escape_(d.line || d.title) + ' · ' + escape_(money_(d.amount)) +
+  var html = '<p><b>' + escape_(d.number) + '</b> · ' + escape_(d.line || d.title) + ' · ' + escape_(money_(d.amount)) + (d.deposit ? ' · ' + d.depositPct + '% deposit ' + escape_(money_(d.deposit)) : '') +
     (d.url ? ' · <a href="' + d.url + '">PDF in Drive</a>' : '') + (d.folder ? ' (filed to ' + escape_(d.folder) + ')' : '') + '</p>' +
     (d.note ? '<p><i>' + escape_(d.note) + '</i></p>' : '') + '<p>The PDF is attached so you can check it first.</p>';
   try {
