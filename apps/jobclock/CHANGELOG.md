@@ -1,5 +1,10 @@
 # Jobo
 
+## 0.10.1
+
+- Office > Mark paid also lists quotes waiting on their deposit (marked QUOTE). Pick one and how they paid: the quote becomes the job (folder, client, price, quote link) and the deposit receipt is made, all in one go. Quotes with no deposit still start with + New job.
+- Needs the matching sheet script.
+
 ## 0.10.0
 
 - Office > Job board: money owed, overdue, open quotes and this week's hours (jobs and shop) at a glance.
