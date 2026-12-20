@@ -2405,8 +2405,18 @@ function markPaid_(name, method) {
     var date = today_();
     var made = [];
     var settings = settingsMap_();
+    // deposits: the receipt says it's a deposit only, with the project total and what's left to pay
+    var projectTotal = (Number(j.r[J.price - 1]) || 0) + b.invoices.filter(function (inv) { return isChangeOrder_(inv.notes); }).reduce(function (a, inv) { return a + inv.amount; }, 0);
+    var depositsPaid = b.invoices.filter(function (inv) { return inv.paid && isDeposit_(inv.notes); }).reduce(function (a, inv) { return a + inv.amount; }, 0);
     unpaid.forEach(function (inv) {
       var n = nextNumber_('Receipt prefix', 'Next receipt number', 'LC8-R', 1001);
+      var depositNote = '';
+      if (isDeposit_(inv.notes)) {
+        depositsPaid += inv.amount;
+        depositNote = projectTotal > 0
+          ? 'Deposit only. Project total ' + money_(projectTotal) + '; paid so far ' + money_(depositsPaid) + '; balance due ' + money_(Math.max(0, Math.round((projectTotal - depositsPaid) * 100) / 100)) + ', on the final invoice.'
+          : 'Deposit only. The balance is due on the final invoice.';
+      }
       var what = isDeposit_(inv.notes) ? 'Deposit payment' : isChangeOrder_(inv.notes) ? 'Change order payment' : 'Payment';
       var fromQuote = quoteOfDeposit_(inv.number);
       var items = [{ description: what + (fromQuote ? ' for quote ' + fromQuote : ' for invoice ' + inv.number) + ': ' + j.name, amount: inv.amount }];
@@ -2420,7 +2430,7 @@ function markPaid_(name, method) {
         type: 'receipt', number: n.number, date: date, job: j.name,
         client: { name: client, email: String(j.r[J.email - 1] || '').trim(), address: String(j.r[J.address - 1] || '').trim() },
         items: items,
-        paid_date: date, payment_method: method, invoice_ref: fromQuote || inv.number, ref_label: fromQuote ? 'For quote' : '', paid_label: isDeposit_(inv.notes) ? 'Deposit paid' : ''
+        paid_date: date, payment_method: method, invoice_ref: fromQuote || inv.number, ref_label: fromQuote ? 'For quote' : '', paid_label: isDeposit_(inv.notes) ? 'Deposit paid' : '', notes: depositNote
       };
       var fileName = date + ' ' + j.name + ' - Receipt ' + n.number + '.pdf';
       var blob = pdfBlob_(lc8DocPdf_(assets.jsPDF, assets, spec), fileName);
@@ -2430,11 +2440,11 @@ function markPaid_(name, method) {
       documentsTab_().appendRow([n.number, 'Receipt', date, j.name, client, paidTotal, inv.number, file.getUrl(), 'Paid' + (method ? ' by ' + method : '') + '. Made from Jobo']);
       j.jobs.getRange(j.row, J.paid).setFormula('=HYPERLINK("' + file.getUrl() + '","' + n.number + ' ' + date + '")');
       SpreadsheetApp.flush();
-      made.push({ number: n.number, invoice: inv.number, amount: paidTotal, total: money_(paidTotal), url: file.getUrl(), folder: folder.getName(), blob: blob });
+      made.push({ number: n.number, invoice: inv.number, amount: paidTotal, depositNote: depositNote, total: money_(paidTotal), url: file.getUrl(), folder: folder.getName(), blob: blob });
     });
     made.forEach(function (m) {
       docDraft_({ kind: 'Receipt', number: m.number, invoice: m.invoice, title: j.name, line: 'receipt for ' + (quoteOfDeposit_(m.invoice) ? 'deposit on quote ' + quoteOfDeposit_(m.invoice) : m.invoice) + (method ? ', paid by ' + method : ''),
-        client: client, to: String(j.r[J.email - 1] || '').trim(), amount: m.amount, blob: m.blob, url: m.url, folder: m.folder });
+        client: client, to: String(j.r[J.email - 1] || '').trim(), amount: m.amount, blob: m.blob, url: m.url, folder: m.folder, depositNote: m.depositNote });
     });
     out.made = made.map(function (m) { return m.number; });
     return out;
@@ -2582,7 +2592,7 @@ function docDraft_(d) {
     }
   } else if (d.kind === 'Receipt') {
     subject = 'Receipt ' + d.number + ': ' + d.title;
-    msg = 'Thank you for your payment. Attached is receipt ' + d.number + (d.invoice ? (quoteOfDeposit_(d.invoice) ? ' for your deposit on quote ' + quoteOfDeposit_(d.invoice) : ' for invoice ' + d.invoice) : '') + ' (' + money_(d.amount) + ' received).\n\n';
+    msg = 'Thank you for your payment. Attached is receipt ' + d.number + (d.invoice ? (quoteOfDeposit_(d.invoice) ? ' for your deposit on quote ' + quoteOfDeposit_(d.invoice) : ' for invoice ' + d.invoice) : '') + ' (' + money_(d.amount) + ' received).\n\n' + (d.depositNote ? d.depositNote + '\n\n' : '');
   } else {
     subject = 'Invoice ' + d.number + ': ' + d.title;
     var pay = payInstructions_(settingsMap_(), d.amount);
