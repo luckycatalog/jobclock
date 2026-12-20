@@ -1,5 +1,10 @@
 # Jobo
 
+## 0.6.6
+
+- Office > Invoice a job now asks for a branded invoice: the sheet marks the job "Requested" and Claude makes the branded PDF within the hour, files it in the job folder, logs it on the Documents tab and emails it to you. Jobo says INVOICE REQUESTED! If the job already has an invoice, its PDF link is emailed again.
+- Invoice a job shows just the price and Job summary just the hours, so job names have more room.
+
 ## 0.6.5
 
 - The timer keeps counting up for the whole sitting. It still sends time to the sheet every hour behind the scenes, but the clock on screen no longer starts over.
