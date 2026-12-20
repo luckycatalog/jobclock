@@ -24,7 +24,7 @@ import { configGet, dayOf, device, endOfLocalDay, httpJson, initTime, storeDelet
 import Keyboard, { MAX_NAME } from './Keyboard';
 import Mascot, { type Mood } from './Mascot';
 
-type Screen = 'jobs' | 'tasks' | 'timer' | 'keyboard' | 'confirm' | 'price' | 'archive' | 'office' | 'quotes';
+type Screen = 'jobs' | 'tasks' | 'timer' | 'keyboard' | 'confirm' | 'price' | 'archive' | 'office' | 'quotes' | 'board';
 type RowKind = Kind | 'new' | 'sync' | 'studio' | 'archive' | 'office';
 type Confirm = { action: 'delete' | 'done' | 'reopen' | 'archived' | 'paid' | 'close' | 'material' | 'receipt' | 'deposit' | 'quoteDeposit'; job: string; bill?: boolean; what?: string; amount?: number; client?: string };
 
@@ -133,7 +133,7 @@ interface OfficeRequest {
   percent?: number;
 }
 // what picking a job in the list screen does
-type PickPurpose = 'archive' | 'invoice' | 'summary' | 'paid' | 'close' | 'overdue' | 'change' | 'deposit';
+type PickPurpose = 'archive' | 'invoice' | 'summary' | 'paid' | 'close' | 'overdue' | 'change' | 'deposit' | 'client';
 interface PickItem {
   name: string;
   detail?: string;
@@ -146,6 +146,24 @@ interface Active {
   task: string;
   kind: Kind;
   ms: number;
+}
+
+// the job board: money owed, overdue, open quotes and this week's hours (from the sheet)
+interface Board {
+  owed: number;
+  owedCount: number;
+  overdue: number;
+  overdueCount: number;
+  quotes: number;
+  quoteCount: number;
+  weekSeconds: number;
+  jobSeconds: number;
+  shopSeconds: number;
+}
+// a client on the sheet's Clients tab, for New quote
+interface ClientName {
+  name: string;
+  detail?: string;
 }
 
 interface SheetReply {
@@ -164,6 +182,8 @@ interface SheetReply {
   already?: string;
   quotes?: Quote[];
   overdue?: Overdue[];
+  board?: Board | null;
+  clients?: ClientName[];
   materials?: string[];
   miles?: string[];
   closed?: string[];
@@ -229,7 +249,8 @@ const STEPS = [1, 10, 50, 500];
 const ADD_MATERIAL = 'Add material';
 const LOG_MILES = 'Log miles';
 const DEPOSIT_PERCENTS = [25, 33, 50, 100];
-const OFFICE_ITEMS: { label: string; action: 'report' | 'quote' | PickPurpose }[] = [
+const OFFICE_ITEMS: { label: string; action: 'report' | 'quote' | 'board' | PickPurpose }[] = [
+  { label: 'Job board', action: 'board' },
   { label: 'Invoice a job', action: 'invoice' },
   { label: 'Mark paid', action: 'paid' },
   { label: 'Change order', action: 'change' },
@@ -262,6 +283,7 @@ const PICK_TITLE: Record<PickPurpose, string> = {
   overdue: 'Overdue',
   change: 'Change order',
   deposit: 'Deposit',
+  client: 'New quote',
 };
 const PICK_LINE: Record<PickPurpose, string> = {
   archive: 'REOPEN A JOB?',
@@ -272,6 +294,7 @@ const PICK_LINE: Record<PickPurpose, string> = {
   overdue: 'NUDGE WHO?',
   change: 'EXTRA FOR WHICH JOB?',
   deposit: 'DEPOSIT FOR WHICH?',
+  client: 'WHO IS IT FOR?',
 };
 const PICK_EMPTY: Record<PickPurpose, string> = {
   archive: 'JOBS YOU MARK DONE SHOW UP HERE.',
@@ -282,6 +305,7 @@ const PICK_EMPTY: Record<PickPurpose, string> = {
   overdue: 'NOTHING OVERDUE. NICE.',
   change: 'NO JOBS YET.',
   deposit: 'NO JOBS YET.',
+  client: 'NO CLIENTS YET.',
 };
 const PICK_PRESS: Record<PickPurpose, string> = {
   archive: 'REOPEN',
@@ -292,6 +316,7 @@ const PICK_PRESS: Record<PickPurpose, string> = {
   overdue: 'DRAFT',
   change: 'PICK',
   deposit: 'PICK',
+  client: 'PICK',
 };
 
 const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
@@ -317,6 +342,8 @@ export default function App() {
   const [renames, setRenames] = useState<Rename[]>([]);
   const [quoteIndex, setQuoteIndex] = useState(0);
   const [overdue, setOverdue] = useState<Overdue[]>([]);
+  const [board, setBoard] = useState<Board | null>(null);
+  const [clients, setClients] = useState<ClientName[]>([]);
   const [materials, setMaterials] = useState<Material[]>([]);
   const [trips, setTrips] = useState<Trip[]>([]);
   const [closeJobs, setCloseJobs] = useState<string[]>([]);
@@ -375,6 +402,8 @@ export default function App() {
             name: j.name,
             detail: j.price ? money(j.price) : 'NO PRICE',
           }))
+      : pickPurpose === 'client'
+        ? [{ name: '+ New client', detail: '' }, ...clients.map(c => ({ name: c.name, detail: c.detail }))]
       : pickPurpose === 'overdue'
         ? overdue.map(o => ({ name: o.job || o.client || o.number, detail: `${o.days} DAYS`, invoice: o.number }))
         : pickPurpose === 'paid'
@@ -403,8 +432,8 @@ export default function App() {
   // quotes not yet picked for a job on this device
   const openQuotes = quotes.filter(q => !jobQuotes.some(j => j.quote === q.number));
 
-  const ref = useRef({ screen, rows, row, safeIndex, taskMenu, taskIndex, session, pending, queue, newJobs, deleteJobs, doneJobs, allJobs, draft, confirm, confirmIndex, prices, reopenJobs, studioIn, studioQueue, priceEdit, archived, archiveIndex, officeIndex, jobs, pickPurpose, pickList: [] as PickItem[], openQuotes, quoteIndex, jobQuotes, renames, draftFor, materials, closeJobs, materialAmount, trips });
-  ref.current = { screen, rows, row, safeIndex, taskMenu, taskIndex, session, pending, queue, newJobs, deleteJobs, doneJobs, allJobs, draft, confirm, confirmIndex, prices, reopenJobs, studioIn, studioQueue, priceEdit, archived, archiveIndex, officeIndex, jobs, pickPurpose, pickList, openQuotes, quoteIndex, jobQuotes, renames, draftFor, materials, closeJobs, materialAmount, trips };
+  const ref = useRef({ screen, rows, row, safeIndex, taskMenu, taskIndex, session, pending, queue, newJobs, deleteJobs, doneJobs, allJobs, draft, confirm, confirmIndex, prices, reopenJobs, studioIn, studioQueue, priceEdit, archived, archiveIndex, officeIndex, jobs, pickPurpose, pickList: [] as PickItem[], openQuotes, quoteIndex, jobQuotes, renames, draftFor, materials, closeJobs, materialAmount, trips, clients });
+  ref.current = { screen, rows, row, safeIndex, taskMenu, taskIndex, session, pending, queue, newJobs, deleteJobs, doneJobs, allJobs, draft, confirm, confirmIndex, prices, reopenJobs, studioIn, studioQueue, priceEdit, archived, archiveIndex, officeIndex, jobs, pickPurpose, pickList, openQuotes, quoteIndex, jobQuotes, renames, draftFor, materials, closeJobs, materialAmount, trips, clients };
   const syncing = useRef(false);
   const officeRun = useRef<OfficeRequest | null>(null);
   const wheelAt = useRef({ at: 0, streak: 0 });
@@ -540,6 +569,14 @@ export default function App() {
         setOverdue(reply.overdue);
         void storePut('overdue', reply.overdue);
       }
+      if (reply.board) {
+        setBoard(reply.board);
+        void storePut('board', reply.board);
+      }
+      if (reply.clients) {
+        setClients(reply.clients);
+        void storePut('clients', reply.clients);
+      }
       if (reply.quotes) {
         setQuotes(reply.quotes);
         void storePut('quotes', reply.quotes);
@@ -612,6 +649,8 @@ export default function App() {
       saveTrips(await storeGet<Trip[]>('trips', []));
       setQuotes(cachedQuotes);
       setOverdue(cachedOverdue);
+      setBoard(await storeGet<Board | null>('board', null));
+      setClients(await storeGet<ClientName[]>('clients', []));
       saveMaterials(cachedMaterials);
       persistList('closeJobs', cachedClose);
       saveJobQuotes(cachedJobQuotes);
@@ -1046,15 +1085,27 @@ export default function App() {
         request({ run: 'report' });
         return;
       }
-      if (item.action === 'quote') {
+      if (item.action === 'board') {
+        setScreen('board');
+        void sync();
+        return;
+      }
+      // a returning client is one pick; a new one is typed
+      if (item.action === 'quote' && !ref.current.clients.length) {
         openKeyboard('', { mode: 'quoteClient' });
+        return;
+      }
+      if (item.action === 'quote') {
+        setPickPurpose('client');
+        setArchiveIndex(0);
+        setScreen('archive');
         return;
       }
       setPickPurpose(item.action);
       setArchiveIndex(0);
       setScreen('archive');
     },
-    [openKeyboard, request],
+    [openKeyboard, request, sync],
   );
 
   const pickArchived = useCallback(
@@ -1062,6 +1113,11 @@ export default function App() {
       const { pickList: list, pickPurpose: purpose } = ref.current;
       const a = list[i];
       if (!a) return;
+      if (purpose === 'client') {
+        if (i === 0) openKeyboard('', { mode: 'quoteClient' });
+        else openKeyboard('', { mode: 'quoteItem', client: a.name });
+        return;
+      }
       if (purpose === 'invoice') request({ run: 'invoices', job: a.name });
       else if (purpose === 'summary') request({ run: 'job', job: a.name });
       else if (purpose === 'overdue') request({ run: 'nudge', invoice: a.invoice });
@@ -1097,6 +1153,7 @@ export default function App() {
     else if (sc === 'price') savePrice();
     else if (sc === 'archive') pickArchived(ai);
     else if (sc === 'office') runOffice(oi);
+    else if (sc === 'board') setScreen('office');
     else if (sc === 'quotes') pickQuote(ref.current.quoteIndex);
     else if (sc === 'timer' && s) {
       const next = togglePause(s, now);
@@ -1122,6 +1179,8 @@ export default function App() {
       setScreen(act === 'quoteDeposit' ? 'office' : act === 'reopen' || act === 'archived' || act === 'paid' || act === 'close' || act === 'deposit' ? 'archive' : 'tasks');
     } else if (sc === 'archive') {
       setScreen(ref.current.pickPurpose === 'archive' ? 'jobs' : 'office');
+    } else if (sc === 'board') {
+      setScreen('office');
     } else if (sc === 'office' || sc === 'quotes') {
       setScreen('jobs');
     } else if (sc === 'price') {
@@ -1317,6 +1376,7 @@ export default function App() {
     line = priceEdit?.purpose === 'reopen' ? 'EXTRA WORK $?' : priceEdit?.purpose === 'material' ? 'WHAT DID IT COST?' : priceEdit?.purpose === 'quote' ? 'QUOTE HOW MUCH?' : priceEdit?.purpose === 'change' ? 'EXTRA HOW MUCH?' : priceEdit?.purpose === 'miles' ? 'HOW FAR?' : 'HOW MUCH?';
   } else if (screen === 'archive') line = PICK_LINE[pickPurpose];
   else if (screen === 'office') line = 'PAPERWORK...';
+  else if (screen === 'board') line = board && board.overdueCount ? 'SOMEBODY OWES YOU!' : 'HOW WE DOING?';
   else if (screen === 'quotes') line = 'FROM A QUOTE?';
   else if (screen === 'keyboard' && draftFor.mode === 'rename') line = 'NEW NAME?';
   else if (screen === 'keyboard' && draftFor.mode === 'quoteClient') line = 'QUOTE FOR WHO?';
@@ -1332,7 +1392,7 @@ export default function App() {
   }
   if (screen === 'jobs' && !cheering && !graceShown) line = allJobs.length ? 'PICK A JOB!' : 'ADD A JOB!';
 
-  const step = screen === 'jobs' || screen === 'keyboard' || screen === 'archive' || screen === 'office' || screen === 'quotes' ? 0 : screen === 'timer' ? 2 : 1;
+  const step = screen === 'jobs' || screen === 'keyboard' || screen === 'archive' || screen === 'office' || screen === 'quotes' || screen === 'board' ? 0 : screen === 'timer' ? 2 : 1;
   const studioMs = studioIn ? wallNow().getTime() - Date.parse(studioIn) : 0;
   // one colour for the whole state, big enough to read across the shop
   const state: 'running' | 'paused' | 'danger' | 'idle' =
@@ -1622,6 +1682,23 @@ export default function App() {
                 </>
               )}
 
+              {screen === 'board' && (
+                <>
+                  <Title text="Job board" sub={board ? 'FROM THE SHEET' : 'SYNCING...'} />
+                  <div className="grid flex-1 grid-cols-2 gap-2">
+                    <BoardTile label="OWED TO YOU" value={money(board?.owed ?? 0)} sub={`${board?.owedCount ?? 0} UNPAID`} tone={board && board.owed > 0 ? 'accent' : 'normal'} />
+                    <BoardTile label="OVERDUE" value={money(board?.overdue ?? 0)} sub={`${board?.overdueCount ?? 0} ${board?.overdueCount === 1 ? 'INVOICE' : 'INVOICES'}`} tone={board && board.overdueCount > 0 ? 'danger' : 'normal'} />
+                    <BoardTile label="OPEN QUOTES" value={money(board?.quotes ?? 0)} sub={`${board?.quoteCount ?? 0} WAITING`} tone="normal" />
+                    <BoardTile
+                      label="THIS WEEK"
+                      value={formatHours(board?.weekSeconds ?? 0).toUpperCase()}
+                      sub={`JOBS ${formatHours(board?.jobSeconds ?? 0).toUpperCase()} · SHOP ${formatHours(board?.shopSeconds ?? 0).toUpperCase()}`}
+                      tone="normal"
+                    />
+                  </div>
+                </>
+              )}
+
               {screen === 'timer' && session && (
                 <div className="flex flex-1 flex-col">
                   <Title text={session.job} />
@@ -1664,6 +1741,8 @@ export default function App() {
                   : 'TURN = $ · PRESS = SAVE'
                 : screen === 'quotes'
                   ? 'PRESS = PICK · BACK = JOBS'
+                : screen === 'board'
+                  ? 'PRESS OR BACK = OFFICE'
                 : screen === 'archive' && pickPurpose !== 'archive'
                   ? `PRESS = ${PICK_PRESS[pickPurpose]} · BACK = OFFICE`
                   : 'TOP BUTTONS = SEND TO SHEET'}
@@ -1671,6 +1750,18 @@ export default function App() {
       </footer>
 
       {dimmed && <div className="pointer-events-none absolute inset-0 bg-black/40" />}
+    </div>
+  );
+}
+
+// one number on the job board
+function BoardTile({ label, value, sub, tone }: { label: string; value: string; sub: string; tone: 'normal' | 'accent' | 'danger' }) {
+  const color = tone === 'danger' ? 'text-bad' : tone === 'accent' ? 'text-hazard' : 'text-fg';
+  return (
+    <div className="flex min-w-0 flex-col justify-between border-[3px] border-edge bg-panel-2 px-3 py-2">
+      <span className="text-[13px] text-muted">{label}</span>
+      <span className={`whitespace-nowrap font-bold leading-tight tabular-nums ${value.length > 7 ? 'text-[18px]' : 'text-[24px]'} ${color}`}>{value}</span>
+      <span className="text-[12px] leading-snug text-muted">{sub}</span>
     </div>
   );
 }

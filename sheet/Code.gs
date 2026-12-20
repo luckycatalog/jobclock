@@ -38,7 +38,7 @@
 
 var SYNC_KEY = 'change-me';
 
-var TAB = { jobs: 'Jobs', log: 'Log', receipts: 'Receipts', studio: 'Studio', weekly: 'Weekly', weeks: 'Weeks', settings: 'Settings', documents: 'Documents', mileage: 'Mileage', months: 'Months' };
+var TAB = { clients: 'Clients', jobs: 'Jobs', log: 'Log', receipts: 'Receipts', studio: 'Studio', weekly: 'Weekly', weeks: 'Weeks', settings: 'Settings', documents: 'Documents', mileage: 'Mileage', months: 'Months' };
 var MILEAGE_HEADERS = ['Date', 'Job', 'Miles', 'Notes', 'ID'];
 var MONTHS_HEADERS = ['Month', 'Invoiced', 'Paid (income)', 'Materials', 'Miles', 'Mileage deduction', 'Jobs closed'];
 var SHOP = 'Shop';
@@ -221,7 +221,7 @@ function doGet(e) {
   if (p.token !== SYNC_KEY) return reply_({ ok: false, error: 'wrong sync key' });
   var names = activeJobs_().map(function (j) { return j.name; });
   names.push(SHOP);
-  return reply_({ ok: true, jobs: activeJobs_(), names: names, quotes: openQuotes_(), archive: archivedJobs_(), overdue: overdueInvoices_() });
+  return reply_({ ok: true, jobs: activeJobs_(), names: names, quotes: openQuotes_(), archive: archivedJobs_(), overdue: overdueInvoices_(), board: board_(), clients: clientNames_() });
 }
 
 function doPost(e) {
@@ -328,6 +328,8 @@ function doPost(e) {
       result.quotes = openQuotes_();
     }
     result.overdue = overdueInvoices_();
+    result.board = board_();
+    result.clients = clientNames_();
     return reply_(result);
   } finally {
     if (lock) lock.releaseLock();
@@ -843,6 +845,9 @@ function onEdit(e) {
 function hourly() {
   removeTrigger_('mondayInvoices');
   try { ensureSettings_(); } catch (err) { console.error('settings: ' + err); }
+  try { syncClients_(); } catch (err) { console.error('clients: ' + err); }
+  try { ensureClientForm_(); } catch (err) { console.error('client form: ' + err); }
+  try { clientEmailsFromReplies_(); } catch (err) { console.error('client replies: ' + err); }
   updateJobStats_();
   refreshJobChoices_();
   ensureJobFolders_();
@@ -1014,6 +1019,182 @@ function quoteDeposit_(d, name, byNumber, docsSheet) {
 function quoteOfDeposit_(number) {
   var m = /^(.+)-D$/i.exec(String(number || ''));
   return m ? m[1] : '';
+}
+
+// ---------- job board: the numbers Jobo shows at a glance ----------
+
+function board_() {
+  try {
+    var out = { owed: 0, owedCount: 0, overdue: 0, overdueCount: 0, quotes: 0, quoteCount: 0, weekSeconds: 0, jobSeconds: 0, shopSeconds: 0 };
+    var bills = billing_();
+    Object.keys(bills).forEach(function (k) {
+      bills[k].invoices.forEach(function (inv) { if (!inv.paid) { out.owed += inv.amount; out.owedCount++; } });
+    });
+    overdueInvoices_().forEach(function (o) { out.overdue += o.amount; out.overdueCount++; });
+    openQuotes_().forEach(function (q) { out.quotes += q.amount; out.quoteCount++; });
+    // this week, Monday to now
+    var now = new Date();
+    var monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
+    var log = ss_().getSheetByName(TAB.log);
+    if (log && log.getLastRow() > 1) {
+      log.getRange(2, 1, log.getLastRow() - 1, 5).getValues().forEach(function (r) {
+        var d = asDate_(r[0]);
+        if (!d || d < monday) return;
+        var secs = Number(r[4]) || 0;
+        out.weekSeconds += secs;
+        if (String(r[1]).trim() === SHOP) out.shopSeconds += secs; else out.jobSeconds += secs;
+      });
+    }
+    return out;
+  } catch (err) {
+    return null;
+  }
+}
+
+// ---------- clients ----------
+
+var CLIENT_HEADERS = ['Client', 'Email', 'Phone', 'Address', 'Notes', 'Source', 'Updated'];
+var C = { name: 1, email: 2, phone: 3, address: 4, notes: 5, source: 6, updated: 7 };
+
+function clientsTab_() {
+  return ss_().getSheetByName(TAB.clients) || tab_(TAB.clients, CLIENT_HEADERS);
+}
+
+function clientRows_() {
+  var sh = clientsTab_();
+  if (sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, CLIENT_HEADERS.length).getValues().map(function (r, i) {
+    return { row: i + 2, name: String(r[0]).trim(), email: String(r[1]).trim(), phone: String(r[2]).trim(), address: String(r[3]).trim(), notes: String(r[4]).trim() };
+  }).filter(function (c) { return c.name; });
+}
+
+// add a client or fill in what's blank; never overwrites what Brent typed. returns true if anything changed
+function upsertClient_(c, source) {
+  var name = String(c.name || '').trim();
+  if (!name) return false;
+  var sh = clientsTab_();
+  var rows = clientRows_();
+  var key = name.toLowerCase();
+  var email = String(c.email || '').trim().toLowerCase();
+  var hit = rows.filter(function (x) { return x.name.toLowerCase() === key; })[0] ||
+    (email ? rows.filter(function (x) { return x.email.toLowerCase() === email; })[0] : null);
+  var stamp = today_();
+  if (!hit) {
+    sh.appendRow([name, c.email || '', c.phone ? "'" + c.phone : '', c.address || '', c.notes || '', source || '', stamp]);
+    return true;
+  }
+  var changed = false;
+  [['email', C.email], ['phone', C.phone], ['address', C.address], ['notes', C.notes]].forEach(function (f) {
+    var v = String(c[f[0]] || '').trim();
+    if (v && !hit[f[0]]) { sh.getRange(hit.row, f[1]).setValue(f[0] === 'phone' ? "'" + v : v); changed = true; }
+  });
+  if (changed) sh.getRange(hit.row, C.updated).setValue(stamp);
+  return changed;
+}
+
+// seed and keep up: every client on the Jobs and Documents tabs is on Clients, and jobs pick up a client's
+// email and address from Clients when theirs are blank
+function syncClients_() {
+  var jobs = ss_().getSheetByName(TAB.jobs);
+  var seen = {};
+  if (jobs && jobs.getLastRow() > 1) {
+    jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues().forEach(function (r) {
+      var name = String(r[J.client - 1] || '').trim();
+      if (name) upsertClient_({ name: name, email: r[J.email - 1], address: r[J.address - 1] }, 'Jobs');
+    });
+  }
+  documentRows_().forEach(function (d) { if (d.client && !seen[d.client.toLowerCase()]) { seen[d.client.toLowerCase()] = 1; upsertClient_({ name: d.client }, 'Documents'); } });
+  var byName = {};
+  clientRows_().forEach(function (c) { byName[c.name.toLowerCase()] = c; });
+  if (jobs && jobs.getLastRow() > 1) {
+    jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues().forEach(function (r, i) {
+      var c = byName[String(r[J.client - 1] || '').trim().toLowerCase()];
+      if (!c) return;
+      if (c.email && !String(r[J.email - 1] || '').trim()) jobs.getRange(i + 2, J.email).setValue(c.email);
+      if (c.address && !String(r[J.address - 1] || '').trim()) jobs.getRange(i + 2, J.address).setValue(c.address);
+    });
+  }
+}
+
+// names for Jobo's New quote: most recently updated first
+function clientNames_() {
+  try {
+    var sh = ss_().getSheetByName(TAB.clients);
+    if (!sh || sh.getLastRow() < 2) return [];
+    return clientRows_().reverse().slice(0, 40).map(function (c) { return { name: c.name, detail: c.email ? 'EMAIL' : c.phone ? 'PHONE' : '' }; });
+  } catch (err) {
+    return [];
+  }
+}
+
+function clientFor_(name) {
+  var key = String(name || '').trim().toLowerCase();
+  if (!key) return null;
+  try { return clientRows_().filter(function (c) { return c.name.toLowerCase() === key; })[0] || null; } catch (err) { return null; }
+}
+
+// a public form clients fill in themselves; answers land on the Clients tab (not on the receipts sheet)
+var CF = { name: 'Your name or business', email: 'Email', phone: 'Phone', address: 'Address (for invoices and delivery)', notes: 'Anything else?' };
+function ensureClientForm_() {
+  var id = getSetting_('Client form id');
+  var form = null;
+  if (id) { try { form = FormApp.openById(id); } catch (err) { form = null; } }
+  if (!form) {
+    form = FormApp.create(getSetting_('Business name') + ' · client details');
+    form.setDescription('So quotes, invoices and receipts reach you without back and forth. Takes a minute.');
+    form.addTextItem().setTitle(CF.name).setRequired(true);
+    form.addTextItem().setTitle(CF.email).setRequired(true)
+      .setValidation(FormApp.createTextValidation().requireTextIsEmail().build());
+    form.addTextItem().setTitle(CF.phone);
+    form.addParagraphTextItem().setTitle(CF.address);
+    form.addParagraphTextItem().setTitle(CF.notes);
+    setSetting_('Client form id', form.getId());
+    setSetting_('Client form', form.getPublishedUrl());
+  }
+  var has = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'onClientForm'; });
+  if (!has) ScriptApp.newTrigger('onClientForm').forForm(form).onFormSubmit().create();
+  return form;
+}
+
+function onClientForm(e) {
+  var got = {};
+  e.response.getItemResponses().forEach(function (ir) { got[ir.getItem().getTitle()] = String(ir.getResponse() || '').trim(); });
+  var c = { name: got[CF.name], email: got[CF.email], phone: got[CF.phone], address: got[CF.address], notes: got[CF.notes] };
+  if (!c.name) return;
+  upsertClient_(c, 'Form');
+  syncClients_();
+  MailApp.sendEmail({ to: reportEmail_(), subject: 'Client details: ' + c.name,
+    htmlBody: '<p><b>' + escape_(c.name) + '</b> filled in the client form.</p><p>' +
+      [c.email, c.phone, c.address, c.notes].filter(String).map(escape_).join('<br>') + '</p><p>Saved on the Clients tab.</p>' });
+}
+
+// a client answered one of our documents ("Re: Quote LC8-Q1004: ..."): save their email (and name) to Clients
+function clientEmailsFromReplies_() {
+  var props = PropertiesService.getScriptProperties();
+  var seen = {};
+  try { seen = JSON.parse(props.getProperty('clientReplies') || '{}'); } catch (err) {}
+  var me = String(Session.getEffectiveUser().getEmail() || '').toLowerCase();
+  var docs = {};
+  documentRows_().forEach(function (d) { if (d.number) docs[d.number.toUpperCase()] = d; });
+  var threads = GmailApp.search('newer_than:3d -from:me subject:(LC8)', 0, 30);
+  threads.forEach(function (t) {
+    t.getMessages().forEach(function (m) {
+      var id = m.getId();
+      if (seen[id]) return;
+      seen[id] = 1;
+      var from = m.getFrom();
+      var mm = /^\s*"?([^"<]*?)"?\s*<([^>]+)>/.exec(from);
+      var email = (mm ? mm[2] : from).trim().toLowerCase();
+      if (!email || email === me || email === reportEmail_().toLowerCase()) return;
+      var num = /(LC8-[A-Z]*\d+)/i.exec(m.getSubject() || '');
+      var d = num && docs[num[1].toUpperCase()];
+      if (!d || !d.client) return;
+      upsertClient_({ name: d.client, email: email }, 'Email reply');
+    });
+  });
+  var keys = Object.keys(seen);
+  if (keys.length > 500) keys.slice(0, keys.length - 500).forEach(function (k) { delete seen[k]; });
+  props.setProperty('clientReplies', JSON.stringify(seen));
 }
 
 // Jobo (or the sheet) renamed jobs. old names are remembered so time still queued on Jobo
@@ -2144,7 +2325,7 @@ function makeQuote_(q) {
     n.commit();
     documentsTab_().appendRow([n.number, 'Quote', date, '', client, price, '', file.getUrl(), title + (deposit ? ' | ' + pct + '% deposit ' + money_(deposit) : '')]);
     SpreadsheetApp.flush();
-    docDraft_({ kind: 'Quote', number: n.number, title: title, client: client, to: clientEmail_(client), amount: price, deposit: deposit, depositPct: pct, blob: blob, url: file.getUrl(), folder: 'Quotes',
+    docDraft_({ kind: 'Quote', number: n.number, title: title, client: client, to: clientEmail_(client) || (clientFor_(client) || {}).email || '', amount: price, deposit: deposit, depositPct: pct, blob: blob, url: file.getUrl(), folder: 'Quotes',
       note: 'When it turns into a job, pick it under + New job on Jobo and the PDF moves into the job\'s folder.' });
     out.made = [n.number];
     return out;
@@ -2228,6 +2409,9 @@ function docDraft_(d) {
   if (d.kind === 'Quote') {
     subject = 'Quote ' + d.number + ': ' + d.title;
     msg = 'Attached is quote ' + d.number + ' for ' + d.title + ' (' + money_(d.amount) + '). Let me know if you have any questions, or if you\'d like to go ahead.\n\n';
+    var known = clientFor_(d.client);
+    var formUrl = String(getSetting_('Client form') || '');
+    if (formUrl && !(known && known.email && known.phone && known.address)) msg += 'If you\'d like to go ahead, please add your contact and billing details here so the invoice and receipts reach you: ' + formUrl + '\n\n';
     if (d.deposit) {
       var dpay = payInstructions_(settingsMap_(), d.deposit);
       msg += (d.depositPct === 100 ? 'To book it, payment in full is ' : 'To book it, the ' + d.depositPct + '% deposit is ') + money_(d.deposit) + '.\n\n' + (dpay ? 'How to pay:\n' + dpay + '\n\n' : '');

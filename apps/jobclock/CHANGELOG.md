@@ -1,5 +1,12 @@
 # Jobo
 
+## 0.10.0
+
+- Office > Job board: money owed, overdue, open quotes and this week's hours (jobs and shop) at a glance.
+- New quote starts with your client list: pick a returning client, or + New client to type one.
+- In the sheet script: a Clients tab (filled from your jobs and documents, a client details form, and client replies to your documents). Jobs pick up a client's email and address from it, and quote drafts include the form link when details are missing.
+- Needs the matching sheet script.
+
 ## 0.9.4
 
 - A job made from a quote that asked for a deposit gets that deposit on its own: no deposit invoice to make or send. When the money comes in, Office > Mark paid lists it as DEPOSIT and the client gets a receipt "for your deposit on quote LC8-Q…". The final invoice subtracts it.
