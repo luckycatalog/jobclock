@@ -186,7 +186,7 @@ function lc8DocPdf_(jsPDF, assets, spec, biz) {
   spaced(TITLES[kind], L, y, BOLD, 24, 2.5);
   var meta = [['No.', spec.number], ['Date', niceDate(spec.date)]];
   if (kind === 'quote' && spec.valid_until) meta.push(['Valid until', niceDate(spec.valid_until)]);
-  if (kind === 'receipt' && spec.invoice_ref) meta.push(['For invoice', spec.invoice_ref]);
+  if (kind === 'receipt' && spec.invoice_ref) meta.push([spec.ref_label || 'For invoice', spec.invoice_ref]);
   var my = y + 0.12 * INCH;
   meta.forEach(function (kv) {
     font(REG, 9); fill(GREY);

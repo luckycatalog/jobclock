@@ -36,6 +36,7 @@ interface Job {
   reopened?: boolean;
   // money still owed on its invoices (a deposit or change order on an active job)
   unpaid?: number;
+  unpaidNumbers?: string[];
 }
 
 interface ArchivedJob {
@@ -1502,7 +1503,11 @@ export default function App() {
                         : confirm.action === 'archived'
                           ? `${priceOf(confirm.job) ? `${money(priceOf(confirm.job)!)} · ` : ''}${formatHours(archive.find(a => a.name === confirm.job)?.totalSeconds ?? 0).toUpperCase()} LOGGED. SUMMARY NOW, INVOICE WITHIN THE HOUR.`
                           : confirm.action === 'paid'
-                            ? `${(archivedJob(confirm.job)?.unpaidNumbers ?? []).join(', ')} · ${money(archivedJob(confirm.job)?.unpaid ?? 0)}. RECEIPT EMAILED TO YOU.`
+                            ? (() => {
+                                const owed = archivedJob(confirm.job) ?? allJobs.find(j => norm(j.name) === norm(confirm.job));
+                                const nums = (owed?.unpaidNumbers ?? []).map(n => (/-D$/i.test(n) ? 'DEPOSIT' : n));
+                                return `${nums.join(', ')} · ${money(owed?.unpaid ?? 0)}. RECEIPT EMAILED TO YOU.`;
+                              })()
                             : confirm.action === 'close'
                               ? `${(archivedJob(confirm.job)?.unpaid ?? 0) > 0 ? `STILL UNPAID: ${money(archivedJob(confirm.job)?.unpaid ?? 0)}. ` : ''}LEAVES JOBO. A FINAL JOB FILE IS SAVED IN ITS FOLDER, WHICH MOVES TO JOBS › CLOSED.`
                               : confirm.action === 'material'
