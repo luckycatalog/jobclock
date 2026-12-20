@@ -1072,7 +1072,7 @@ function clientRows_() {
   var sh = clientsTab_();
   if (sh.getLastRow() < 2) return [];
   return sh.getRange(2, 1, sh.getLastRow() - 1, CLIENT_HEADERS.length).getValues().map(function (r, i) {
-    return { row: i + 2, name: String(r[0]).trim(), email: String(r[1]).trim(), phone: String(r[2]).trim(), address: String(r[3]).trim(), notes: String(r[4]).trim() };
+    return { row: i + 2, name: String(r[0]).trim(), email: String(r[1]).trim(), phone: String(r[2]).trim(), address: String(r[3]).trim(), notes: String(r[4]).trim(), source: String(r[5]).trim() };
   }).filter(function (c) { return c.name; });
 }
 
@@ -1092,6 +1092,8 @@ function upsertClient_(c, source) {
     return true;
   }
   var changed = false;
+  // the client sent their own details (client page or form): remember that, so quotes stop asking
+  if (/^(Client page|Form)/.test(source || '') && !/^(Client page|Form)/.test(hit.source)) { sh.getRange(hit.row, C.source).setValue(source); changed = true; }
   [['email', C.email], ['phone', C.phone], ['address', C.address], ['notes', C.notes]].forEach(function (f) {
     var v = String(c[f[0]] || '').trim();
     if (v && !hit[f[0]]) { sh.getRange(hit.row, f[1]).setValue(f[0] === 'phone' ? "'" + v : v); changed = true; }
@@ -1133,6 +1135,13 @@ function clientNames_() {
   } catch (err) {
     return [];
   }
+}
+
+// true when there's nothing to ask the client for: they sent their details themselves, or email, phone and
+// address are all on file. Quotes then leave out the details link and the QR code.
+function clientHasDetails_(name) {
+  var c = clientFor_(name);
+  return !!(c && c.email && ((c.phone && c.address) || /^(Client page|Form)/.test(c.source)));
 }
 
 function clientFor_(name) {
@@ -2413,7 +2422,7 @@ function makeQuote_(q) {
     }
     // QR code to the client details page, so a printed quote works too
     var page = clientPageUrl_(n.number);
-    if (page) {
+    if (page && !clientHasDetails_(client)) {
       try {
         spec.qr = { modules: qrModules_(page), title: 'YOUR DETAILS', text: 'Scan to send your contact and billing details so the invoice and receipts reach you.',
           url: page.replace(/^https?:\/\//, '') };
@@ -2510,9 +2519,8 @@ function docDraft_(d) {
   if (d.kind === 'Quote') {
     subject = 'Quote ' + d.number + ': ' + d.title;
     msg = 'Attached is quote ' + d.number + ' for ' + d.title + ' (' + money_(d.amount) + '). Let me know if you have any questions, or if you\'d like to go ahead.\n\n';
-    var known = clientFor_(d.client);
     var formUrl = clientPageUrl_(d.number) || String(getSetting_('Client form') || '');
-    if (formUrl && !(known && known.email && known.phone && known.address)) msg += 'If you\'d like to go ahead, please add your contact and billing details here so the invoice and receipts reach you: ' + formUrl + '\n\n';
+    if (formUrl && !clientHasDetails_(d.client)) msg += 'If you\'d like to go ahead, please add your contact and billing details here so the invoice and receipts reach you: ' + formUrl + '\n\n';
     if (d.deposit) {
       var dpay = payInstructions_(settingsMap_(), d.deposit);
       msg += (d.depositPct === 100 ? 'Payment in full required: ' : d.depositPct + '% deposit required: ') + money_(d.deposit) + '.\n\n' + (dpay ? 'How to pay:\n' + dpay + '\n\n' : '');
