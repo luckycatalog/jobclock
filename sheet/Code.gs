@@ -731,7 +731,7 @@ function activeJobs_() {
       if (!name || name === SHOP) return;
       if (isFinished_(r[J.status - 1])) return;
       out.push({ name: name, totalSeconds: totals[name] || 0, price: Number(r[J.price - 1]) || 0, extraPrice: String(r[J.billExtra - 1]) === 'Yes' ? Number(r[J.extraPrice - 1]) || 0 : 0, reopened: !!r[J.reopened - 1],
-        unpaid: (bills[name.toLowerCase()] || {}).unpaid || 0 });
+        unpaid: (bills[name.toLowerCase()] || {}).unpaid || 0, unpaidNumbers: (bills[name.toLowerCase()] || {}).unpaidNumbers || [] });
     });
   }
   return out;
@@ -977,6 +977,7 @@ function fileLinkedQuotes_() {
         if (d.job) docsSheet.getRange(d.row, D.notes).setValue((d.notes ? d.notes + ' | ' : '') + 'quoted as ' + d.job);
         d.job = name;
       }
+      quoteDeposit_(d, name, byNumber, docsSheet);
       var fileId = idFromUrl_(d.link);
       if (!folderId || !fileId) return;
       try {
@@ -991,6 +992,28 @@ function fileLinkedQuotes_() {
     });
   });
   return moved;
+}
+
+// a quote that asked for a deposit ("| 50% deposit $1,200.00" in its Notes) gets a deposit record once it is a job:
+// an Invoice row "<quote>-D" with no PDF and nothing sent, so Mark paid can receipt it and the final invoice subtracts it
+function quoteDeposit_(d, name, byNumber, docsSheet) {
+  if (d.type !== 'quote') return;
+  var m = /(\d+)% deposit \$([\d,]+(?:\.\d+)?)/.exec(d.notes || '');
+  if (!m) return;
+  var number = d.number + '-D';
+  if (byNumber[number.toUpperCase()]) return;
+  var amount = Number(m[2].replace(/,/g, '')) || 0;
+  if (!(amount > 0)) return;
+  docsSheet.appendRow([number, 'Invoice', today_(), name, d.client, amount, d.number, '', 'Deposit ' + m[1] + '% asked on quote ' + d.number + ' (no invoice sent)']);
+  byNumber[number.toUpperCase()] = { number: number, type: 'invoice', job: name };
+  var j = jobRow_(name);
+  if (j && !String(j.r[J.deposit - 1] || '').trim()) j.jobs.getRange(j.row, J.deposit).setValue(number);
+}
+
+// a deposit record made from a quote ("LC8-Q1003-D"): its quote's number, else ''
+function quoteOfDeposit_(number) {
+  var m = /^(.+)-D$/i.exec(String(number || ''));
+  return m ? m[1] : '';
 }
 
 // Jobo (or the sheet) renamed jobs. old names are remembered so time still queued on Jobo
@@ -1640,7 +1663,7 @@ function makeInvoice_(jobs, row, r, extra, assets) {
   // deposits already invoiced come off the final invoice
   if (!extra) {
     documentRows_().forEach(function (d) {
-      if (d.type === 'invoice' && d.job === name && isDeposit_(d.notes) && d.amount > 0) items.push({ description: 'Less deposit ' + d.number, amount: -d.amount });
+      if (d.type === 'invoice' && d.job === name && isDeposit_(d.notes) && d.amount > 0) items.push({ description: quoteOfDeposit_(d.number) ? 'Less deposit (quote ' + quoteOfDeposit_(d.number) + ')' : 'Less deposit ' + d.number, amount: -d.amount });
     });
   }
   var photos = [], skipped = [];
@@ -1947,7 +1970,8 @@ function overdueInvoices_() {
     Object.keys(bills).forEach(function (k) {
       bills[k].invoices.forEach(function (inv) {
         var d = asDate_(inv.date);
-        if (inv.paid || !d) return;
+        // a deposit asked on a quote has no invoice to remind about
+        if (inv.paid || !d || quoteOfDeposit_(inv.number)) return;
         var days = Math.floor((now - d) / 86400000);
         if (days < after) return;
         out.push({ number: inv.number, job: inv.job, client: inv.client, amount: inv.amount, days: days });
@@ -2046,7 +2070,8 @@ function markPaid_(name, method) {
     unpaid.forEach(function (inv) {
       var n = nextNumber_('Receipt prefix', 'Next receipt number', 'LC8-R', 1001);
       var what = isDeposit_(inv.notes) ? 'Deposit payment' : isChangeOrder_(inv.notes) ? 'Change order payment' : 'Payment';
-      var items = [{ description: what + ' for invoice ' + inv.number + ': ' + j.name, amount: inv.amount }];
+      var fromQuote = quoteOfDeposit_(inv.number);
+      var items = [{ description: what + (fromQuote ? ' for quote ' + fromQuote : ' for invoice ' + inv.number) + ': ' + j.name, amount: inv.amount }];
       // Venmo payers cover Venmo's business fee, Zelle and the rest pay the invoice total
       if (/venmo/i.test(method || '') && inv.amount > 0) {
         var v = venmoFee_(settings);
@@ -2057,7 +2082,7 @@ function markPaid_(name, method) {
         type: 'receipt', number: n.number, date: date, job: j.name,
         client: { name: client, email: String(j.r[J.email - 1] || '').trim(), address: String(j.r[J.address - 1] || '').trim() },
         items: items,
-        paid_date: date, payment_method: method, invoice_ref: inv.number, paid_label: isDeposit_(inv.notes) ? 'Deposit paid' : ''
+        paid_date: date, payment_method: method, invoice_ref: fromQuote || inv.number, ref_label: fromQuote ? 'For quote' : '', paid_label: isDeposit_(inv.notes) ? 'Deposit paid' : ''
       };
       var fileName = date + ' ' + j.name + ' - Receipt ' + n.number + '.pdf';
       var blob = pdfBlob_(lc8DocPdf_(assets.jsPDF, assets, spec), fileName);
@@ -2070,7 +2095,7 @@ function markPaid_(name, method) {
       made.push({ number: n.number, invoice: inv.number, amount: paidTotal, total: money_(paidTotal), url: file.getUrl(), folder: folder.getName(), blob: blob });
     });
     made.forEach(function (m) {
-      docDraft_({ kind: 'Receipt', number: m.number, invoice: m.invoice, title: j.name, line: 'receipt for ' + m.invoice + (method ? ', paid by ' + method : ''),
+      docDraft_({ kind: 'Receipt', number: m.number, invoice: m.invoice, title: j.name, line: 'receipt for ' + (quoteOfDeposit_(m.invoice) ? 'deposit on quote ' + quoteOfDeposit_(m.invoice) : m.invoice) + (method ? ', paid by ' + method : ''),
         client: client, to: String(j.r[J.email - 1] || '').trim(), amount: m.amount, blob: m.blob, url: m.url, folder: m.folder });
     });
     out.made = made.map(function (m) { return m.number; });
@@ -2209,7 +2234,7 @@ function docDraft_(d) {
     }
   } else if (d.kind === 'Receipt') {
     subject = 'Receipt ' + d.number + ': ' + d.title;
-    msg = 'Thank you for your payment. Attached is receipt ' + d.number + (d.invoice ? ' for invoice ' + d.invoice : '') + ' (' + money_(d.amount) + ' received).\n\n';
+    msg = 'Thank you for your payment. Attached is receipt ' + d.number + (d.invoice ? (quoteOfDeposit_(d.invoice) ? ' for your deposit on quote ' + quoteOfDeposit_(d.invoice) : ' for invoice ' + d.invoice) : '') + ' (' + money_(d.amount) + ' received).\n\n';
   } else {
     subject = 'Invoice ' + d.number + ': ' + d.title;
     var pay = payInstructions_(settingsMap_(), d.amount);

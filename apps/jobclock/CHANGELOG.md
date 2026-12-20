@@ -1,5 +1,11 @@
 # Jobo
 
+## 0.9.4
+
+- A job made from a quote that asked for a deposit gets that deposit on its own: no deposit invoice to make or send. When the money comes in, Office > Mark paid lists it as DEPOSIT and the client gets a receipt "for your deposit on quote LC8-Q…". The final invoice subtracts it.
+- Mark paid on an active job shows what is owed (it showed $0).
+- Needs the matching sheet script.
+
 ## 0.9.3
 
 - New quote: after the price, pick No deposit, 25%, 33%, 50% or Pay in full. With a deposit, the quote shows the amount and how to pay it (Zelle at the amount, Venmo with its fee), so the client can book without another email.
