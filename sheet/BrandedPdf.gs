@@ -295,6 +295,24 @@ function lc8DocPdf_(jsPDF, assets, spec, biz) {
     y -= 0.34 * INCH;
   });
 
+  // quotes: a QR code to the client details page (spec.qr = { modules: ['1010...', ...], title, text, url })
+  if (spec.qr && spec.qr.modules && spec.qr.modules.length) {
+    var mods = spec.qr.modules, n = mods.length, size = 0.95 * INCH, cell = size / n;
+    var top = y + 0.1 * INCH;
+    if (top - size < 0.85 * INCH) top = 0.85 * INCH + size;
+    fill(INK);
+    mods.forEach(function (row, r) {
+      for (var c = 0; c < n; c++) if (row.charAt(c) === '1') doc.rect(L + c * cell, k.Y(top - r * cell), cell + 0.05, cell + 0.05, 'F');
+    });
+    var tx = L + size + 0.22 * INCH, ty = top - 0.16 * INCH;
+    fill(GREY);
+    spaced(spec.qr.title || 'CLIENT DETAILS', tx, ty, REG, 8.5, 1.2);
+    fill(INK);
+    wrap(spec.qr.text || '', REG, 10, R - tx).forEach(function (l) { ty -= 0.18 * INCH; font(REG, 10); draw(tx, ty, l); });
+    if (spec.qr.url) { ty -= 0.2 * INCH; fill(GREY); font(REG, 9); draw(tx, ty, spec.qr.url); }
+    y = top - size - 0.3 * INCH;
+  }
+
   fill(GREY); font(REG, 9);
   drawCentre(W / 2, 0.6 * INCH, 'Thank you.', REG, 9);
 
