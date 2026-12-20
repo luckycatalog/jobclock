@@ -1,7 +1,7 @@
 {
   "$schema": "https://apps.bridgething.com/schemas/catalog/v1.json",
   "schema": "catalog.v1",
-  "updated_at": "2026-12-20T03:11:47.700Z",
+  "updated_at": "2026-12-20T03:30:21.615Z",
   "repo": {
     "name": "Layson Studio",
     "description": "Shop tools by Layson Studio.",
@@ -22,6 +22,20 @@
       "homepage": "https://github.com/luckycatalog/jobclock",
       "source": "https://github.com/luckycatalog/jobclock",
       "versions": [
+        {
+          "version": "0.7.2",
+          "released_at": "2026-12-20T03:30:21.600Z",
+          "download": {
+            "url": "https://luckycatalog.github.io/jobclock/r/01a28a63-ea9b-7aa1-8901-ad219c4153c6/0.7.2.zip",
+            "size": 111912,
+            "sha256": "523f3681a08c1316b8d26da2ae6f8a5ccd7c95f4bf7078ea54bbc3bd9387f4f2"
+          },
+          "permissions": [
+            "net.fetch"
+          ],
+          "min_libbridgething_version": "0.17.1",
+          "changelog": "- Office > Invoice a job is instant again: the sheet script makes the branded invoice PDF right away (same layout as the ones Claude makes), files it in the job's folder, logs it on the Documents tab and emails it to you. Jobo says LC8-1001 EMAILED! When the job has no client name or price, Jobo says so and nothing is numbered.\n- Needs the matching sheet script (Code.gs and BrandedPdf.gs)."
+        },
         {
           "version": "0.7.1",
           "released_at": "2026-12-20T03:11:47.684Z",
