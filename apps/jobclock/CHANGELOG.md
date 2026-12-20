@@ -1,5 +1,14 @@
 # Jobo
 
+## 0.9.0
+
+- Office > Change order: pick any job, type what changed, dial the price. The sheet makes a separate branded invoice for just that part, logs it and emails it to you. The job's $/hr and job file count it.
+- Office > Deposit: pick a job with a price, then 25%, 33% or 50%. The sheet makes the deposit invoice now, and the job's final invoice subtracts it ("Less deposit LC8-…").
+- Log miles in every job's task list and in Shop: dial the miles. Trips go on the new Mileage tab and into the job file.
+- Job file: price, materials and profit, hours, $/hr after materials, effective day rate, vs your day rate, $/hr before materials and miles, plus a mileage list.
+- In the sheet script: quote follow-up drafts after 7 days with no answer, overdue reminder drafts made on their own, and an email to you for every draft so none sit unnoticed. A monthly summary (income, invoiced, materials, miles and mileage deduction) arrives on the 1st and fills the Months tab.
+- Needs the matching sheet script.
+
 ## 0.8.1
 
 - Close a job now saves a final job file in the job's folder (and emails it to you) about a minute after closing, so a closed job's numbers are always on hand. Jobs closed earlier get theirs on the next hourly run. Closing from the sheet's Status column does the same.

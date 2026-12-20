@@ -26,7 +26,7 @@ import Mascot, { type Mood } from './Mascot';
 
 type Screen = 'jobs' | 'tasks' | 'timer' | 'keyboard' | 'confirm' | 'price' | 'archive' | 'office' | 'quotes';
 type RowKind = Kind | 'new' | 'sync' | 'studio' | 'archive' | 'office';
-type Confirm = { action: 'delete' | 'done' | 'reopen' | 'archived' | 'paid' | 'close' | 'material'; job: string };
+type Confirm = { action: 'delete' | 'done' | 'reopen' | 'archived' | 'paid' | 'close' | 'material' | 'deposit'; job: string };
 
 interface Job {
   name: string;
@@ -62,6 +62,14 @@ interface Material {
   job: string;
   amount: number;
   bill: boolean;
+}
+
+// a trip logged on Jobo, waiting to reach the Mileage tab
+interface Trip {
+  id: string;
+  job: string;
+  miles: number;
+  date: string;
 }
 
 interface PriceSet {
@@ -105,25 +113,27 @@ interface PriceEdit {
   job: string;
   value: number;
   step: number;
-  purpose: 'new' | 'set' | 'reopen' | 'quote' | 'material';
+  purpose: 'new' | 'set' | 'reopen' | 'quote' | 'material' | 'change' | 'miles';
 }
 
-type OfficeRun = 'report' | 'invoices' | 'job' | 'paid' | 'quote' | 'nudge';
+type OfficeRun = 'report' | 'invoices' | 'job' | 'paid' | 'quote' | 'nudge' | 'change' | 'deposit';
 interface OfficeRequest {
   run: OfficeRun;
   job?: string;
   method?: string;
   invoice?: string;
   quote?: { client: string; title: string; price: number };
+  change?: { title: string; price: number };
+  percent?: number;
 }
 // what picking a job in the list screen does
-type PickPurpose = 'archive' | 'invoice' | 'summary' | 'paid' | 'close' | 'overdue';
+type PickPurpose = 'archive' | 'invoice' | 'summary' | 'paid' | 'close' | 'overdue' | 'change' | 'deposit';
 interface PickItem {
   name: string;
   detail?: string;
   invoice?: string;
 }
-type DraftFor = { mode: 'new'; quote: Quote | null } | { mode: 'rename'; job: string } | { mode: 'quoteClient' } | { mode: 'quoteItem'; client: string };
+type DraftFor = { mode: 'new'; quote: Quote | null } | { mode: 'rename'; job: string } | { mode: 'quoteClient' } | { mode: 'quoteItem'; client: string } | { mode: 'change'; job: string };
 
 interface Active {
   job: string;
@@ -149,6 +159,7 @@ interface SheetReply {
   quotes?: Quote[];
   overdue?: Overdue[];
   materials?: string[];
+  miles?: string[];
   closed?: string[];
 }
 
@@ -163,6 +174,12 @@ function officeCheer(run: OfficeRun, reply: SheetReply): string {
     return /invoic/i.test(problem) ? 'INVOICE IT FIRST' : 'COULD NOT DO IT';
   }
   if (run === 'quote') return made ? `${made} EMAILED!` : 'COULD NOT MAKE IT';
+  if (run === 'change' || run === 'deposit') {
+    if (made) return `${made} EMAILED!`;
+    if (/client/i.test(problem)) return 'NEEDS CLIENT NAME';
+    if (/price/i.test(problem)) return 'SET A PRICE FIRST';
+    return 'COULD NOT MAKE IT';
+  }
   if (run === 'nudge') {
     if (made) return /email/i.test(problem) ? 'DRAFT IN GMAIL. ADD THEIR EMAIL' : 'REMINDER IN GMAIL DRAFTS';
     return /paid/i.test(problem) ? 'ALREADY PAID' : 'COULD NOT DO IT';
@@ -204,9 +221,13 @@ const ARCHIVE = 'Archive';
 const OFFICE = 'Office';
 const STEPS = [1, 10, 50, 500];
 const ADD_MATERIAL = 'Add material';
+const LOG_MILES = 'Log miles';
+const DEPOSIT_PERCENTS = [25, 33, 50];
 const OFFICE_ITEMS: { label: string; action: 'report' | 'quote' | PickPurpose }[] = [
   { label: 'Invoice a job', action: 'invoice' },
   { label: 'Mark paid', action: 'paid' },
+  { label: 'Change order', action: 'change' },
+  { label: 'Deposit', action: 'deposit' },
   { label: 'Week summary', action: 'report' },
   { label: 'Job file', action: 'summary' },
   { label: 'New quote', action: 'quote' },
@@ -222,6 +243,7 @@ const CONFIRM_OPTIONS: Record<Confirm['action'], string[]> = {
   paid: PAY_METHODS,
   close: ['Keep it', 'Close job'],
   material: ['In the price', 'Add to invoice'],
+  deposit: DEPOSIT_PERCENTS.map(p => `${p}% deposit`),
 };
 const PICK_TITLE: Record<PickPurpose, string> = {
   archive: 'Archive',
@@ -230,6 +252,8 @@ const PICK_TITLE: Record<PickPurpose, string> = {
   paid: 'Mark paid',
   close: 'Close a job',
   overdue: 'Overdue',
+  change: 'Change order',
+  deposit: 'Deposit',
 };
 const PICK_LINE: Record<PickPurpose, string> = {
   archive: 'REOPEN A JOB?',
@@ -238,6 +262,8 @@ const PICK_LINE: Record<PickPurpose, string> = {
   paid: 'WHO PAID?',
   close: 'PUT WHICH ONE AWAY?',
   overdue: 'NUDGE WHO?',
+  change: 'EXTRA FOR WHICH JOB?',
+  deposit: 'DEPOSIT FOR WHICH?',
 };
 const PICK_EMPTY: Record<PickPurpose, string> = {
   archive: 'JOBS YOU MARK DONE SHOW UP HERE.',
@@ -246,6 +272,8 @@ const PICK_EMPTY: Record<PickPurpose, string> = {
   paid: 'NO UNPAID INVOICES.',
   close: 'NOTHING IN THE ARCHIVE.',
   overdue: 'NOTHING OVERDUE. NICE.',
+  change: 'NO JOBS YET.',
+  deposit: 'NO JOBS YET.',
 };
 const PICK_PRESS: Record<PickPurpose, string> = {
   archive: 'REOPEN',
@@ -254,6 +282,8 @@ const PICK_PRESS: Record<PickPurpose, string> = {
   paid: 'PICK',
   close: 'PICK',
   overdue: 'DRAFT',
+  change: 'PICK',
+  deposit: 'PICK',
 };
 
 const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
@@ -280,6 +310,7 @@ export default function App() {
   const [quoteIndex, setQuoteIndex] = useState(0);
   const [overdue, setOverdue] = useState<Overdue[]>([]);
   const [materials, setMaterials] = useState<Material[]>([]);
+  const [trips, setTrips] = useState<Trip[]>([]);
   const [closeJobs, setCloseJobs] = useState<string[]>([]);
   const [materialAmount, setMaterialAmount] = useState(0);
   // what the keyboard is for: a new job (maybe from a quote), renaming one, or a new quote's client and item
@@ -331,6 +362,11 @@ export default function App() {
   const pickList: PickItem[] =
     pickPurpose === 'summary'
       ? [...allJobs, ...archived].map(j => ({ name: j.name, detail: hoursOf(j) }))
+      : pickPurpose === 'change' || pickPurpose === 'deposit'
+        ? [...allJobs.map(j => ({ name: j.name, price: priceOf(j.name) })), ...archived.map(a => ({ name: a.name, price: priced(a) }))].map(j => ({
+            name: j.name,
+            detail: j.price ? money(j.price) : 'NO PRICE',
+          }))
       : pickPurpose === 'overdue'
         ? overdue.map(o => ({ name: o.job || o.client || o.number, detail: `${o.days} DAYS`, invoice: o.number }))
         : pickPurpose === 'paid'
@@ -355,12 +391,12 @@ export default function App() {
   const rowKind: Kind = row.kind === 'shop' ? 'shop' : 'job';
   const tasks = tasksFor(rowKind);
   // a job's task list ends with the job's own actions; shop has none
-  const taskMenu: string[] = rowKind === 'job' ? [...tasks, ADD_MATERIAL, SET_PRICE, RENAME_JOB, MARK_DONE, DELETE_JOB] : [...tasks];
+  const taskMenu: string[] = rowKind === 'job' ? [...tasks, ADD_MATERIAL, LOG_MILES, SET_PRICE, RENAME_JOB, MARK_DONE, DELETE_JOB] : [...tasks, LOG_MILES];
   // quotes not yet picked for a job on this device
   const openQuotes = quotes.filter(q => !jobQuotes.some(j => j.quote === q.number));
 
-  const ref = useRef({ screen, rows, row, safeIndex, taskMenu, taskIndex, session, pending, queue, newJobs, deleteJobs, doneJobs, allJobs, draft, confirm, confirmIndex, prices, reopenJobs, studioIn, studioQueue, priceEdit, archived, archiveIndex, officeIndex, jobs, pickPurpose, pickList: [] as PickItem[], openQuotes, quoteIndex, jobQuotes, renames, draftFor, materials, closeJobs, materialAmount });
-  ref.current = { screen, rows, row, safeIndex, taskMenu, taskIndex, session, pending, queue, newJobs, deleteJobs, doneJobs, allJobs, draft, confirm, confirmIndex, prices, reopenJobs, studioIn, studioQueue, priceEdit, archived, archiveIndex, officeIndex, jobs, pickPurpose, pickList, openQuotes, quoteIndex, jobQuotes, renames, draftFor, materials, closeJobs, materialAmount };
+  const ref = useRef({ screen, rows, row, safeIndex, taskMenu, taskIndex, session, pending, queue, newJobs, deleteJobs, doneJobs, allJobs, draft, confirm, confirmIndex, prices, reopenJobs, studioIn, studioQueue, priceEdit, archived, archiveIndex, officeIndex, jobs, pickPurpose, pickList: [] as PickItem[], openQuotes, quoteIndex, jobQuotes, renames, draftFor, materials, closeJobs, materialAmount, trips });
+  ref.current = { screen, rows, row, safeIndex, taskMenu, taskIndex, session, pending, queue, newJobs, deleteJobs, doneJobs, allJobs, draft, confirm, confirmIndex, prices, reopenJobs, studioIn, studioQueue, priceEdit, archived, archiveIndex, officeIndex, jobs, pickPurpose, pickList, openQuotes, quoteIndex, jobQuotes, renames, draftFor, materials, closeJobs, materialAmount, trips };
   const syncing = useRef(false);
   const officeRun = useRef<OfficeRequest | null>(null);
   const wheelAt = useRef({ at: 0, streak: 0 });
@@ -400,6 +436,11 @@ export default function App() {
     setMaterials(list);
     void storePut('materials', list);
   }, []);
+  const saveTrips = useCallback((list: Trip[]) => {
+    ref.current.trips = list;
+    setTrips(list);
+    void storePut('trips', list);
+  }, []);
   const saveStudioQueue = useCallback((list: StudioEntry[]) => {
     ref.current.studioQueue = list;
     setStudioQueue(list);
@@ -429,12 +470,12 @@ export default function App() {
     const token = await configGet('token');
     syncing.current = true;
     try {
-      const { queue: q, newJobs: n, deleteJobs: del, doneJobs: done, prices: pr, reopenJobs: ro, studioQueue: st, jobQuotes: jq, renames: rn, materials: mt, closeJobs: cl } = ref.current;
+      const { queue: q, newJobs: n, deleteJobs: del, doneJobs: done, prices: pr, reopenJobs: ro, studioQueue: st, jobQuotes: jq, renames: rn, materials: mt, closeJobs: cl, trips: tr } = ref.current;
       const run = officeRun.current;
       setStatus(
         run
           ? 'working on it'
-          : q.length || n.length || del.length || done.length || pr.length || ro.length || st.length || jq.length || rn.length || mt.length || cl.length
+          : q.length || n.length || del.length || done.length || pr.length || ro.length || st.length || jq.length || rn.length || mt.length || cl.length || tr.length
             ? 'syncing'
             : 'checking',
       );
@@ -454,12 +495,15 @@ export default function App() {
           jobQuotes: jq,
           renameJobs: rn,
           materials: mt,
+          miles: tr,
           closeJobs: cl,
           run: run?.run,
           job: run?.job,
           method: run?.method,
           invoice: run?.invoice,
           quote: run?.quote,
+          change: run?.change,
+          percent: run?.percent,
         },
         run ? 90_000 : 20_000,
       )) as SheetReply;
@@ -478,6 +522,10 @@ export default function App() {
       if (reply.materials?.length) {
         const got = new Set(reply.materials);
         saveMaterials(ref.current.materials.filter(m => !got.has(m.id)));
+      }
+      if (reply.miles?.length) {
+        const got = new Set(reply.miles);
+        saveTrips(ref.current.trips.filter(t => !got.has(t.id)));
       }
       if (reply.closed) persistList('closeJobs', ref.current.closeJobs.filter(x => !cl.includes(x)));
       if (reply.overdue) {
@@ -518,7 +566,7 @@ export default function App() {
     } finally {
       syncing.current = false;
     }
-  }, [persistList, savePrices, saveQueue, saveReopens, saveStudioQueue, saveJobQuotes, saveRenames, saveMaterials]);
+  }, [persistList, savePrices, saveQueue, saveReopens, saveStudioQueue, saveJobQuotes, saveRenames, saveMaterials, saveTrips]);
 
   const enqueue = useCallback(
     (entry: Entry | null) => {
@@ -553,6 +601,7 @@ export default function App() {
         storeGet<Material[]>('materials', []),
         storeGet<string[]>('closeJobs', []),
       ]);
+      saveTrips(await storeGet<Trip[]>('trips', []));
       setQuotes(cachedQuotes);
       setOverdue(cachedOverdue);
       saveMaterials(cachedMaterials);
@@ -608,7 +657,7 @@ export default function App() {
       off();
       clearInterval(timer);
     };
-  }, [persistList, savePrices, saveQueue, saveReopens, saveStudioQueue, saveJobQuotes, saveRenames, saveMaterials, sync]);
+  }, [persistList, savePrices, saveQueue, saveReopens, saveStudioQueue, saveJobQuotes, saveRenames, saveMaterials, saveTrips, sync]);
 
   // a steady tick redraws the clock and expires the grace window.
   useEffect(() => {
@@ -673,7 +722,7 @@ export default function App() {
   }, []);
 
   const openPrice = useCallback((job: string, purpose: PriceEdit['purpose'], start = 0) => {
-    const pe: PriceEdit = { job, value: start, step: purpose === 'material' ? 10 : 50, purpose };
+    const pe: PriceEdit = { job, value: start, step: purpose === 'miles' ? 1 : purpose === 'material' ? 10 : 50, purpose };
     ref.current.priceEdit = pe;
     setPriceEdit(pe);
     setScreen('price');
@@ -773,6 +822,10 @@ export default function App() {
         openPrice(r.name, 'material', 0);
         return;
       }
+      if (item === LOG_MILES) {
+        openPrice(r.name, 'miles', 0);
+        return;
+      }
       if (item === RENAME_JOB) {
         openKeyboard(r.name, { mode: 'rename', job: r.name });
         return;
@@ -810,6 +863,8 @@ export default function App() {
         paid: 'MAKING RECEIPT...',
         quote: 'MAKING QUOTE...',
         nudge: 'WRITING REMINDER...',
+        change: 'MAKING INVOICE...',
+        deposit: 'MAKING INVOICE...',
       };
       say(busy[req.run], 8000);
       setConfirm(null);
@@ -823,6 +878,10 @@ export default function App() {
     (choice: number) => {
       const c = ref.current.confirm;
       if (!c) return;
+      if (c.action === 'deposit') {
+        request({ run: 'deposit', job: c.job, percent: DEPOSIT_PERCENTS[choice] ?? 0 });
+        return;
+      }
       if (c.action === 'paid') {
         request({ run: 'paid', job: c.job, method: PAY_METHODS[choice] ?? '' });
         return;
@@ -914,14 +973,22 @@ export default function App() {
   const savePrice = useCallback(() => {
     const pe = ref.current.priceEdit;
     if (!pe) return;
-    if (pe.purpose === 'quote' || pe.purpose === 'material') {
+    if (pe.purpose === 'quote' || pe.purpose === 'material' || pe.purpose === 'change' || pe.purpose === 'miles') {
       if (pe.value <= 0) {
-        say('TURN THE KNOB FOR $', 2500);
+        say(pe.purpose === 'miles' ? 'TURN THE KNOB FOR MILES' : 'TURN THE KNOB FOR $', 2500);
         return;
       }
       ref.current.priceEdit = null;
       setPriceEdit(null);
-      if (pe.purpose === 'quote') {
+      if (pe.purpose === 'miles') {
+        saveTrips([...ref.current.trips, { id: newId(), job: pe.job, miles: pe.value, date: today() }]);
+        say(`${pe.value} MILES LOGGED`);
+        setScreen('tasks');
+        void sync();
+      } else if (pe.purpose === 'change') {
+        const d = ref.current.draftFor;
+        request({ run: 'change', job: pe.job, change: { title: d.mode === 'change' ? ref.current.draft.trim() : '', price: pe.value } });
+      } else if (pe.purpose === 'quote') {
         const d = ref.current.draftFor;
         request({ run: 'quote', quote: { client: d.mode === 'quoteItem' ? d.client : '', title: pe.job, price: pe.value } });
       } else {
@@ -948,7 +1015,7 @@ export default function App() {
     ref.current.priceEdit = null;
     setPriceEdit(null);
     void sync();
-  }, [persistList, request, savePrices, saveReopens, say, sync]);
+  }, [persistList, request, savePrices, saveReopens, saveTrips, say, sync]);
 
   const runOffice = useCallback(
     (i: number) => {
@@ -977,7 +1044,16 @@ export default function App() {
       if (purpose === 'invoice') request({ run: 'invoices', job: a.name });
       else if (purpose === 'summary') request({ run: 'job', job: a.name });
       else if (purpose === 'overdue') request({ run: 'nudge', invoice: a.invoice });
-      else if (purpose === 'paid' || purpose === 'close') {
+      else if (purpose === 'change') openKeyboard('', { mode: 'change', job: a.name });
+      else if (purpose === 'deposit') {
+        if (a.detail === 'NO PRICE') {
+          say('SET A PRICE FIRST', 3000);
+          return;
+        }
+        setConfirm({ action: 'deposit', job: a.name });
+        setConfirmIndex(0);
+        setScreen('confirm');
+      } else if (purpose === 'paid' || purpose === 'close') {
         setConfirm({ action: purpose, job: a.name });
         setConfirmIndex(0);
         setScreen('confirm');
@@ -1022,7 +1098,7 @@ export default function App() {
       setScreen('jobs');
     } else if (sc === 'confirm') {
       const act = ref.current.confirm?.action;
-      setScreen(act === 'reopen' || act === 'archived' || act === 'paid' || act === 'close' ? 'archive' : 'tasks');
+      setScreen(act === 'reopen' || act === 'archived' || act === 'paid' || act === 'close' || act === 'deposit' ? 'archive' : 'tasks');
     } else if (sc === 'archive') {
       setScreen(ref.current.pickPurpose === 'archive' ? 'jobs' : 'office');
     } else if (sc === 'office' || sc === 'quotes') {
@@ -1033,7 +1109,7 @@ export default function App() {
       setPriceEdit(null);
       // a new job just stays unpriced; a reopen goes back to the question
       setScreen(
-        pe?.purpose === 'set' || pe?.purpose === 'material' ? 'tasks' : pe?.purpose === 'reopen' ? 'confirm' : pe?.purpose === 'quote' ? 'office' : 'jobs',
+        pe?.purpose === 'set' || pe?.purpose === 'material' || pe?.purpose === 'miles' ? 'tasks' : pe?.purpose === 'change' ? 'keyboard' : pe?.purpose === 'reopen' ? 'confirm' : pe?.purpose === 'quote' ? 'office' : 'jobs',
       );
     }
   }, []);
@@ -1047,6 +1123,7 @@ export default function App() {
       persistList('newJobs', ref.current.newJobs.map(swap));
       persistList('doneJobs', ref.current.doneJobs.map(swap));
       saveMaterials(ref.current.materials.map(m => ({ ...m, job: swap(m.job) })));
+      saveTrips(ref.current.trips.map(t => ({ ...t, job: swap(t.job) })));
       savePrices(ref.current.prices.map(p => ({ ...p, job: swap(p.job) })));
       saveJobQuotes(ref.current.jobQuotes.map(q => ({ ...q, job: swap(q.job) })));
       saveRenames([...ref.current.renames, { from, to }]);
@@ -1065,12 +1142,20 @@ export default function App() {
       setScreen('tasks');
       void sync();
     },
-    [persistList, savePrices, saveJobQuotes, saveMaterials, saveQueue, saveRenames, say, sync],
+    [persistList, savePrices, saveJobQuotes, saveMaterials, saveQueue, saveRenames, saveTrips, say, sync],
   );
 
   const saveDraft = useCallback(() => {
     const name = ref.current.draft.trim().replace(/\s+/g, ' ');
     const purpose = ref.current.draftFor;
+    if (purpose.mode === 'change') {
+      if (!name) {
+        setDraftError('Type what changed');
+        return;
+      }
+      openPrice(purpose.job, 'change', 0);
+      return;
+    }
     if (purpose.mode === 'quoteClient' || purpose.mode === 'quoteItem') {
       if (!name) {
         setDraftError(purpose.mode === 'quoteClient' ? 'Type the client first' : 'Type what it is for');
@@ -1119,7 +1204,7 @@ export default function App() {
 
   const cancelDraft = useCallback(() => {
     const mode = ref.current.draftFor.mode;
-    setScreen(mode === 'rename' ? 'tasks' : mode === 'quoteClient' || mode === 'quoteItem' ? 'office' : 'jobs');
+    setScreen(mode === 'rename' ? 'tasks' : mode === 'quoteClient' || mode === 'quoteItem' ? 'office' : mode === 'change' ? 'archive' : 'jobs');
   }, []);
 
   useEffect(() => {
@@ -1189,16 +1274,19 @@ export default function App() {
                 ? 'ALL WRAPPED UP?'
                 : confirm?.action === 'material'
                   ? 'BILL IT TOO?'
+                  : confirm?.action === 'deposit'
+                    ? 'HOW MUCH UP FRONT?'
                   : 'ALL DONE?';
   } else if (screen === 'price') {
     mood = 'happy';
-    line = priceEdit?.purpose === 'reopen' ? 'EXTRA WORK $?' : priceEdit?.purpose === 'material' ? 'WHAT DID IT COST?' : priceEdit?.purpose === 'quote' ? 'QUOTE HOW MUCH?' : 'HOW MUCH?';
+    line = priceEdit?.purpose === 'reopen' ? 'EXTRA WORK $?' : priceEdit?.purpose === 'material' ? 'WHAT DID IT COST?' : priceEdit?.purpose === 'quote' ? 'QUOTE HOW MUCH?' : priceEdit?.purpose === 'change' ? 'EXTRA HOW MUCH?' : priceEdit?.purpose === 'miles' ? 'HOW FAR?' : 'HOW MUCH?';
   } else if (screen === 'archive') line = PICK_LINE[pickPurpose];
   else if (screen === 'office') line = 'PAPERWORK...';
   else if (screen === 'quotes') line = 'FROM A QUOTE?';
   else if (screen === 'keyboard' && draftFor.mode === 'rename') line = 'NEW NAME?';
   else if (screen === 'keyboard' && draftFor.mode === 'quoteClient') line = 'QUOTE FOR WHO?';
   else if (screen === 'keyboard' && draftFor.mode === 'quoteItem') line = 'QUOTE FOR WHAT?';
+  else if (screen === 'keyboard' && draftFor.mode === 'change') line = 'WHAT CHANGED?';
   const graceLeft = pending ? Math.max(0, Math.ceil((GRACE_MS - (now - pending.leftAt)) / 1000)) : 0;
   const graceShown = !!pending && (screen === 'tasks' || screen === 'jobs');
   if (graceShown && !cheering) line = 'PICK IT AGAIN TO RESUME';
@@ -1235,8 +1323,8 @@ export default function App() {
           </div>
           <div className={`flex items-center gap-2 text-[14px] ${statusOk ? 'text-muted' : 'text-bad'}`}>
             {studioIn && <span className="bg-[#1d3a6e] px-2 py-0.5 font-bold text-fg">IN {clockHM(studioMs)}</span>}
-            {queue.length + studioQueue.length + materials.length > 0 && (
-              <span className="bg-panel-2 px-2 py-0.5 text-hazard">{queue.length + studioQueue.length + materials.length} WAITING</span>
+            {queue.length + studioQueue.length + materials.length + trips.length > 0 && (
+              <span className="bg-panel-2 px-2 py-0.5 text-hazard">{queue.length + studioQueue.length + materials.length + trips.length} WAITING</span>
             )}
             <span className={`inline-block h-[10px] w-[10px] ${statusOk ? 'bg-ok' : 'blink-dot bg-bad'}`} />
             <span className="max-w-[190px] truncate uppercase">{status}</span>
@@ -1248,7 +1336,7 @@ export default function App() {
           <div className="flex flex-1 flex-col px-4 pb-2 pt-2">
             <Keyboard
               placeholder={
-                draftFor.mode === 'rename' ? 'NEW NAME' : draftFor.mode === 'quoteClient' ? 'CLIENT NAME' : draftFor.mode === 'quoteItem' ? 'WHAT IT IS' : 'NEW JOB NAME'
+                draftFor.mode === 'rename' ? 'NEW NAME' : draftFor.mode === 'quoteClient' ? 'CLIENT NAME' : draftFor.mode === 'quoteItem' ? 'WHAT IT IS' : draftFor.mode === 'change' ? 'WHAT CHANGED' : 'NEW JOB NAME'
               }
               value={draft}
               onChange={update => {
@@ -1335,7 +1423,7 @@ export default function App() {
                     items={taskMenu.map(t => ({
                       label: t,
                       detail: t === SET_PRICE ? (priceOf(row.name) ? money(priceOf(row.name)!) : 'NONE') : undefined,
-                      tone: t === DELETE_JOB ? 'danger' : t === MARK_DONE || t === SET_PRICE || t === RENAME_JOB || t === ADD_MATERIAL ? 'accent' : 'normal',
+                      tone: t === DELETE_JOB ? 'danger' : t === MARK_DONE || t === SET_PRICE || t === RENAME_JOB || t === ADD_MATERIAL || t === LOG_MILES ? 'accent' : 'normal',
                     }))}
                     index={taskIndex}
                     size={row.name.length > 16 ? 4 : 5}
@@ -1363,6 +1451,8 @@ export default function App() {
                                 ? 'Close job?'
                                 : confirm.action === 'material'
                                   ? `Material ${money(materialAmount)}`
+                                  : confirm.action === 'deposit'
+                                    ? 'Deposit'
                                   : 'Mark done?'
                     }
                   />
@@ -1380,6 +1470,8 @@ export default function App() {
                               ? `${(archivedJob(confirm.job)?.unpaid ?? 0) > 0 ? `STILL UNPAID: ${money(archivedJob(confirm.job)?.unpaid ?? 0)}. ` : ''}LEAVES JOBO. A FINAL JOB FILE IS SAVED IN ITS FOLDER, WHICH MOVES TO JOBS › CLOSED.`
                               : confirm.action === 'material'
                                 ? 'ALREADY IN THE JOB PRICE, OR ADD IT TO THE INVOICE?'
+                                : confirm.action === 'deposit'
+                                  ? `PRICE ${money(priceOf(confirm.job) ?? archivedJob(confirm.job)?.price ?? 0)}. THE FINAL INVOICE SUBTRACTS IT.`
                                 : 'MOVES TO THE ARCHIVE. HOURS STAY. YOU CAN REOPEN IT ANYTIME.'}
                   </p>
                   <Menu
@@ -1401,11 +1493,11 @@ export default function App() {
                 <div className="flex flex-1 flex-col">
                   <Title
                     text={
-                      priceEdit.purpose === 'reopen' ? 'Extra work' : priceEdit.purpose === 'material' ? 'Material cost' : priceEdit.purpose === 'quote' ? 'Quote price' : 'Job price'
+                      priceEdit.purpose === 'reopen' ? 'Extra work' : priceEdit.purpose === 'material' ? 'Material cost' : priceEdit.purpose === 'quote' ? 'Quote price' : priceEdit.purpose === 'change' ? 'Change order' : priceEdit.purpose === 'miles' ? 'Miles' : 'Job price'
                     }
                   />
                   <p className="break-words text-[17px] font-bold uppercase leading-tight text-muted">{priceEdit.job}</p>
-                  <p className="mt-2 text-center text-[64px] font-bold leading-none tabular-nums text-hazard">{money(priceEdit.value)}</p>
+                  <p className="mt-2 text-center text-[64px] font-bold leading-none tabular-nums text-hazard">{priceEdit.purpose === 'miles' ? `${priceEdit.value} MI` : money(priceEdit.value)}</p>
                   <div className="mt-5 flex justify-center gap-[8px]">
                     {STEPS.map((st, i) => (
                       <button
@@ -1418,7 +1510,8 @@ export default function App() {
                         }}
                         className={`h-[46px] w-[86px] text-[19px] font-bold ${priceEdit.step === st ? 'bg-hazard text-hazard-ink' : 'bg-panel-2 text-fg'}`}
                       >
-                        <span className="mr-1 text-[13px] text-dim">{i + 1}</span>${st}
+                        <span className="mr-1 text-[13px] text-dim">{i + 1}</span>
+                        {priceEdit.purpose === 'miles' ? st : `$${st}`}
                       </button>
                     ))}
                   </div>
@@ -1427,7 +1520,7 @@ export default function App() {
                       {priceEdit.purpose === 'new' ? 'SKIP' : 'CANCEL'}
                     </button>
                     <button type="button" onClick={() => savePrice()} className="h-[46px] flex-1 bg-ok text-[19px] font-bold text-bg">
-                      {priceEdit.purpose === 'quote' ? 'MAKE QUOTE' : priceEdit.purpose === 'material' ? 'NEXT' : 'SAVE'}
+                      {priceEdit.purpose === 'quote' ? 'MAKE QUOTE' : priceEdit.purpose === 'change' ? 'INVOICE IT' : priceEdit.purpose === 'material' ? 'NEXT' : 'SAVE'}
                     </button>
                   </div>
                 </div>
@@ -1520,7 +1613,9 @@ export default function App() {
             : screen === 'keyboard'
               ? 'TAP KEYS · BACK = CANCEL'
               : screen === 'price'
-                ? 'TURN = $ · PRESS = SAVE'
+                ? priceEdit?.purpose === 'miles'
+                  ? 'TURN = MILES · PRESS = SAVE'
+                  : 'TURN = $ · PRESS = SAVE'
                 : screen === 'quotes'
                   ? 'PRESS = PICK · BACK = JOBS'
                 : screen === 'archive' && pickPurpose !== 'archive'

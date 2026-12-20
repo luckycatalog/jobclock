@@ -12,6 +12,9 @@
  *   - renames: rename a job on Jobo or in the Job column; Log, Receipts, Documents and the folder follow
  *   - Jobo Office also: Mark paid (branded client receipt), New quote (branded quote), Overdue (Gmail reminder
  *     draft to the client, never sent), Job file (branded private PDF), Close a job; Add material on a job
+ *   - also: Change order and Deposit invoices (the final invoice subtracts deposits), Log miles (Mileage tab),
+ *     quote follow-up drafts after 7 days, overdue drafts made automatically (each draft emails you a notice),
+ *     and a monthly income / materials / mileage summary on the 1st
  *   - job life: Active (on Jobo) > Done (Jobo's Archive, still reopenable) > Closed (off Jobo, folder in Jobs > Closed)
  *
  * Setup (once):
@@ -34,7 +37,9 @@
 
 var SYNC_KEY = 'change-me';
 
-var TAB = { jobs: 'Jobs', log: 'Log', receipts: 'Receipts', studio: 'Studio', weekly: 'Weekly', weeks: 'Weeks', settings: 'Settings', documents: 'Documents' };
+var TAB = { jobs: 'Jobs', log: 'Log', receipts: 'Receipts', studio: 'Studio', weekly: 'Weekly', weeks: 'Weeks', settings: 'Settings', documents: 'Documents', mileage: 'Mileage', months: 'Months' };
+var MILEAGE_HEADERS = ['Date', 'Job', 'Miles', 'Notes', 'ID'];
+var MONTHS_HEADERS = ['Month', 'Invoiced', 'Paid (income)', 'Materials', 'Miles', 'Mileage deduction', 'Jobs closed'];
 var SHOP = 'Shop';
 
 // Only needed if this script is not attached to the sheet (made outside Extensions > Apps Script):
@@ -50,9 +55,9 @@ function ss_() {
 
 // Jobs tab columns (1-based)
 var J = { job: 1, client: 2, email: 3, address: 4, price: 5, status: 6, completed: 7, hours: 8, materials: 9, rate: 10, invoice: 11, notes: 12,
-  reopened: 13, hoursBefore: 14, billExtra: 15, extraPrice: 16, extraInvoice: 17, folder: 18, quote: 19, paid: 20 };
+  reopened: 13, hoursBefore: 14, billExtra: 15, extraPrice: 16, extraInvoice: 17, folder: 18, quote: 19, paid: 20, changes: 21, deposit: 22 };
 var JOB_HEADERS = ['Job', 'Client', 'Client email', 'Client address', 'Price', 'Status', 'Completed', 'Hours', 'Materials (in price)', 'Effective $/hr', 'Invoice', 'Notes',
-  'Reopened', 'Hours before reopen', 'Bill extra work?', 'Extra price', 'Extra invoice', 'Drive folder', 'Quote', 'Paid'];
+  'Reopened', 'Hours before reopen', 'Bill extra work?', 'Extra price', 'Extra invoice', 'Drive folder', 'Quote', 'Paid', 'Change orders', 'Deposit'];
 var STATUSES = ['Active', 'Done', 'Closed'];
 var CLOSED = 'Closed';
 var CLOSED_FOLDER = 'Closed';
@@ -87,6 +92,8 @@ var SETTINGS_DEFAULTS = [
   ['Next receipt number', 1001],
   ['Overdue after (days)', 14],
   ['Day rate', 600],
+  ['Quote follow-up after (days)', 7],
+  ['Mileage rate', 0.725],
   ['Report email', ''],
   ['Receipt form', ''],
   ['Receipt form id', ''],
@@ -146,6 +153,7 @@ function ensureHeaders_() {
   fix(TAB.jobs, JOB_HEADERS);
   fix(TAB.weeks, WEEKS_HEADERS);
   if (!ss.getSheetByName(TAB.studio)) tab_(TAB.studio, STUDIO_HEADERS);
+  if (!ss.getSheetByName(TAB.mileage)) tab_(TAB.mileage, MILEAGE_HEADERS).getRange('A2:A').setNumberFormat('yyyy-mm-dd');
 }
 
 function tab_(name, headers) {
@@ -163,6 +171,7 @@ function installTriggers_() {
   var ss = ss_();
   ScriptApp.newTrigger('hourly').timeBased().everyHours(1).create();
   ScriptApp.newTrigger('sundayReport').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(19).create();
+  ScriptApp.newTrigger('monthlySummary').timeBased().onMonthDay(1).atHour(8).create();
   // invoices: Jobo marks a job Requested; Claude makes the branded PDF (see requestInvoice_)
   ScriptApp.newTrigger('onReceipt').forSpreadsheet(ss).onFormSubmit().create();
   // a script that isn't attached to the sheet doesn't get onEdit for free
@@ -233,6 +242,7 @@ function doPost(e) {
 
     var renamed = renameJobs_(body.renameJobs || []);
     var materials = addMaterials_(body.materials || []);
+    var miles = addMiles_(body.miles || []);
     var added = addJobs_(jobs, body.newJobs || []);
     if (added) ensureJobFolders_();
     linkQuotes_(body.jobQuotes || []);
@@ -246,7 +256,7 @@ function doPost(e) {
     if (received.length || added || finished || removed || reopened || priced || renamed || materials.length) updateJobStats_();
     if (added || finished || removed || reopened || renamed || closed.length) refreshJobChoices_();
 
-    var result = { ok: true, received: received, studio: studio, materials: materials, closed: closed, jobs: activeJobs_(), archive: archivedJobs_(), quotes: openQuotes_() };
+    var result = { ok: true, received: received, studio: studio, materials: materials, miles: miles, closed: closed, jobs: activeJobs_(), archive: archivedJobs_(), quotes: openQuotes_() };
     lock.releaseLock();
     lock = null;
     // office actions from Jobo run after the data above is in
@@ -294,6 +304,14 @@ function doPost(e) {
         var n = overdueDraft_(String(body.invoice));
         result.made = n.made;
         result.problems = n.problems;
+      } catch (err) { result.problems = [String(err && err.message || err)]; }
+    }
+    if ((body.run === 'change' || body.run === 'deposit') && body.job) {
+      result.ran = body.run;
+      try {
+        var x = body.run === 'change' ? makeChangeOrder_(String(body.job), body.change || {}) : makeDeposit_(String(body.job), Number(body.percent) || 0);
+        result.made = x.made;
+        result.problems = x.problems;
       } catch (err) { result.problems = [String(err && err.message || err)]; }
     }
     if (result.ran && result.ran !== 'report') {
@@ -566,13 +584,15 @@ function updateJobStats_() {
   var secs = secondsByJob_();
   var inPrice = {};
   receiptRows_().forEach(function (r) { if (!r.bill) inPrice[r.job] = (inPrice[r.job] || 0) + r.amount; });
+  var changes = {};
+  try { changes = changeOrderTotals_(); } catch (err) {}
 
   var out = data.map(function (r) {
     var name = String(r[J.job - 1]).trim();
     if (!name) return ['', '', ''];
     var hours = Math.round(((secs[name] || 0) / 3600) * 100) / 100;
     var mats = inPrice[name] || 0;
-    var price = (Number(r[J.price - 1]) || 0) + (String(r[J.billExtra - 1]) === 'Yes' ? Number(r[J.extraPrice - 1]) || 0 : 0);
+    var price = (Number(r[J.price - 1]) || 0) + (String(r[J.billExtra - 1]) === 'Yes' ? Number(r[J.extraPrice - 1]) || 0 : 0) + (changes[name.toLowerCase()] || 0);
     var rate = hours > 0 && price > 0 ? Math.round(((price - mats) / hours) * 100) / 100 : '';
     return [hours, mats || '', rate];
   });
@@ -623,6 +643,8 @@ function hourly() {
   ensureStatusRule_();
   try { syncClosedFolders_(); } catch (err) { console.error('closed folders: ' + err); }
   try { makeClosedJobFiles(); } catch (err) { console.error('closed job files: ' + err); }
+  try { ensureMonthlyTrigger_(); } catch (err) { console.error('monthly trigger: ' + err); }
+  try { dailyDrafts_(); } catch (err) { console.error('daily drafts: ' + err); }
   try { makeRequestedInvoices_(); } catch (err) { console.error('invoices: ' + err); }
 }
 
@@ -1410,6 +1432,12 @@ function makeInvoice_(jobs, row, r, extra, assets) {
   billed.forEach(function (b) {
     items.push({ description: 'Materials: ' + (b.vendor || 'receipt') + (b.notes ? ' (' + b.notes + ')' : ''), amount: b.amount });
   });
+  // deposits already invoiced come off the final invoice
+  if (!extra) {
+    documentRows_().forEach(function (d) {
+      if (d.type === 'invoice' && d.job === name && isDeposit_(d.notes) && d.amount > 0) items.push({ description: 'Less deposit ' + d.number, amount: -d.amount });
+    });
+  }
   var photos = [], skipped = [];
   billed.forEach(function (b) {
     if (!b.fileId) return;
@@ -1871,6 +1899,7 @@ function overdueDraft_(number) {
   var to = j ? String(j.r[J.email - 1] || '').trim() : '';
   var client = (j && String(j.r[J.client - 1] || '').trim()) || inv.client || '';
   reminderDraft_(inv, to, client);
+  markDone_('nudgedInvoices', inv.number);
   out.made = [inv.number];
   if (!to) out.problems.push('no client email');
   return out;
@@ -1889,14 +1918,29 @@ function reminderDraft_(inv, to, client) {
   var files = [];
   var id = idFromUrl_(inv.link);
   if (id) { try { files.push(DriveApp.getFileById(id).getBlob()); } catch (err) {} }
-  var subject = 'Reminder: invoice ' + inv.number + ' for ' + inv.job;
+  makeDraft_(to, 'Reminder: invoice ' + inv.number + ' for ' + inv.job, body, files, 'Overdue: ' + inv.number + ' · ' + (client || inv.job) + ' · ' + money_(inv.amount));
+}
+
+// a Gmail draft (never sent), then an email to you so it doesn't sit unnoticed in Drafts
+function makeDraft_(to, subject, body, files, what) {
+  var draft, addressed = to;
   try {
-    GmailApp.createDraft(to, subject, body, { attachments: files, name: LC8_BIZ.business_name });
+    draft = GmailApp.createDraft(to, subject, body, { attachments: files, name: LC8_BIZ.business_name });
   } catch (err) {
     if (to) throw err;
-    // no client email on the Jobs tab: the draft is addressed to you instead; change the To line before sending
-    GmailApp.createDraft(reportEmail_(), subject, body, { attachments: files, name: LC8_BIZ.business_name });
+    // no client email on file: the draft is addressed to you instead; change the To line before sending
+    addressed = '';
+    draft = GmailApp.createDraft(reportEmail_(), subject, body, { attachments: files, name: LC8_BIZ.business_name });
   }
+  var link = 'https://mail.google.com/mail/u/0/#drafts';
+  try { link += '?compose=' + draft.getMessage().getId(); } catch (err) {}
+  MailApp.sendEmail({
+    to: reportEmail_(), subject: 'Draft ready: ' + what,
+    htmlBody: '<p>A draft is waiting in Gmail: <b>' + escape_(subject) + '</b>.</p><p>' +
+      (addressed ? 'To: ' + escape_(addressed) + '.' : '<b>No client email on file</b>, so it\'s addressed to you. Change the To line before sending.') +
+      '</p><p><a href="' + link + '">Open the draft</a>. Nothing was sent.</p>'
+  });
+  return draft;
 }
 
 // run from the editor to see what Overdue makes: a sample reminder draft addressed to you (nothing is sent)
@@ -1971,10 +2015,10 @@ function jobFileNow_(name) {
   var assets = brandAssets_(true);
   var spec = {
     job: j.name, client: String(r[J.client - 1] || ''), client_email: String(r[J.email - 1] || ''), client_address: String(r[J.address - 1] || ''),
-    price: (Number(r[J.price - 1]) || 0) + extra, status: String(r[J.status - 1] || ''), completed: ymd(r[J.completed - 1]),
+    price: (Number(r[J.price - 1]) || 0) + extra + (changeOrderTotals_()[j.name.toLowerCase()] || 0), status: String(r[J.status - 1] || ''), completed: ymd(r[J.completed - 1]),
     notes: notes.filter(function (n) { return n; }).join(' '), day_rate: Number(getSetting_('Day rate')) || 600,
     made: Utilities.formatDate(new Date(), tz, 'MMMM d, yyyy h:mm a'),
-    log: log, receipts: receipts, documents: documents
+    log: log, receipts: receipts, documents: documents, miles: mileageRows_().filter(function (m) { return m.job === j.name; }).map(function (m) { return { date: ymd(m.date), miles: m.miles, notes: m.notes }; })
   };
   var fileName = today_() + ' ' + j.name + ' - Job File.pdf';
   var blob = pdfBlob_(lc8JobFilePdf_(assets.jsPDF, assets, spec), fileName);
@@ -1997,6 +2041,242 @@ function jobFileNow_(name) {
     attachments: attach
   });
   return fileName;
+}
+
+// ---------- change orders and deposits ----------
+
+function isDeposit_(notes) {
+  return /^deposit/i.test(String(notes || '').trim());
+}
+
+function isChangeOrder_(notes) {
+  return /^change order/i.test(String(notes || '').trim());
+}
+
+// change order invoice totals per job (lower-case name), added to the job's price for $/hr and the job file
+function changeOrderTotals_() {
+  var out = {};
+  documentRows_().forEach(function (d) {
+    if (d.type === 'invoice' && d.job && isChangeOrder_(d.notes)) out[d.job.toLowerCase()] = (out[d.job.toLowerCase()] || 0) + d.amount;
+  });
+  return out;
+}
+
+// one extra branded invoice for a job (change order or deposit): numbered, filed, logged, emailed
+function makeExtraInvoice_(name, line, amount, notes, col, kind) {
+  var out = { made: [], problems: [] };
+  var j = jobRow_(name);
+  if (!j) { out.problems.push('no job called ' + name); return out; }
+  var client = String(j.r[J.client - 1] || '').trim();
+  if (!client) out.problems.push('no client name');
+  if (!(amount > 0)) out.problems.push('no price');
+  if (out.problems.length) return out;
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var assets = brandAssets_();
+    var n = nextNumber_('Invoice prefix', 'Next invoice number', 'LC8-', 1001);
+    var date = today_();
+    var settings = settingsMap_();
+    var spec = {
+      type: 'invoice', number: n.number, date: date, job: j.name,
+      client: { name: client, email: String(j.r[J.email - 1] || '').trim(), address: String(j.r[J.address - 1] || '').trim() },
+      items: [{ description: line, amount: amount }],
+      payment_terms: String(settings['Payment terms'] || ''), payment_instructions: String(settings['Payment instructions'] || '')
+    };
+    var fileName = date + ' ' + j.name + ' - Invoice ' + n.number + ' (' + kind + ').pdf';
+    var blob = pdfBlob_(lc8DocPdf_(assets.jsPDF, assets, spec), fileName);
+    var folder = jobFolderFor_(j.jobs, j.row, j.name);
+    var file = folder.createFile(blob);
+    n.commit();
+    var related = cellText_(j.jobs.getRange(j.row, J.invoice).getFormula() || j.r[J.invoice - 1] || '') || String(j.r[J.quote - 1] || '').trim();
+    documentsTab_().appendRow([n.number, 'Invoice', date, j.name, client, amount, related, file.getUrl(), notes + '. Made from Jobo']);
+    var have = cellText_(j.jobs.getRange(j.row, col).getFormula() || j.r[col - 1] || '');
+    if (have) j.jobs.getRange(j.row, col).setValue(have + ', ' + n.number);
+    else j.jobs.getRange(j.row, col).setFormula('=HYPERLINK("' + file.getUrl() + '","' + n.number + '")');
+    SpreadsheetApp.flush();
+    MailApp.sendEmail({
+      to: reportEmail_(), subject: kind + ' invoice ready: ' + j.name + ' ' + n.number,
+      htmlBody: '<p><b>' + escape_(n.number) + '</b> · ' + escape_(line) + ' · ' + escape_(money_(amount)) + ' · <a href="' + file.getUrl() + '">PDF in Drive</a> (filed to ' + escape_(folder.getName()) + ')</p><p>Nothing was sent to the client.</p>',
+      attachments: [blob]
+    });
+    out.made = [n.number];
+    return out;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// { title, price } -> "Change order: <title>" invoice on its own; the job's price for stats grows by it
+function makeChangeOrder_(name, c) {
+  var title = String(c.title || '').trim();
+  if (!title) return { made: [], problems: ['no description'] };
+  return makeExtraInvoice_(name, 'Change order: ' + title, Number(c.price) || 0, 'Change order: ' + title, J.changes, 'Change order');
+}
+
+// a percentage of the job's price, invoiced now; the job's final invoice subtracts it
+function makeDeposit_(name, percent) {
+  var j = jobRow_(name);
+  if (!j) return { made: [], problems: ['no job called ' + name] };
+  var price = Number(j.r[J.price - 1]) || 0;
+  if (!(price > 0)) return { made: [], problems: ['no price'] };
+  if (!(percent > 0 && percent <= 100)) return { made: [], problems: ['no percent'] };
+  var amount = Math.round(price * percent) / 100;
+  return makeExtraInvoice_(j.name, 'Deposit (' + percent + '% of ' + money_(price) + '): ' + j.name, amount, 'Deposit ' + percent + '%', J.deposit, 'Deposit');
+}
+
+// ---------- mileage ----------
+
+// [{ id, job, miles, date }] from Jobo -> Mileage tab, deduped by id
+function addMiles_(list) {
+  if (!list.length) return [];
+  var sheet = ss_().getSheetByName(TAB.mileage) || tab_(TAB.mileage, MILEAGE_HEADERS);
+  var seen = {};
+  if (sheet.getLastRow() > 1) sheet.getRange(2, 5, sheet.getLastRow() - 1, 1).getValues().forEach(function (r) { seen[r[0]] = true; });
+  var got = [], rows = [];
+  list.forEach(function (m) {
+    if (!m || !m.id) return;
+    got.push(m.id);
+    if (seen[m.id]) return;
+    seen[m.id] = true;
+    rows.push([parseDay_(m.date), currentName_(m.job || SHOP), Number(m.miles) || 0, String(m.notes || 'Logged on Jobo'), m.id]);
+  });
+  if (rows.length) sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
+  return got;
+}
+
+function mileageRows_() {
+  var sheet = ss_().getSheetByName(TAB.mileage);
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  return sheet.getRange(2, 1, sheet.getLastRow() - 1, 4).getValues().map(function (r) {
+    return { date: r[0], job: String(r[1]).trim(), miles: Number(r[2]) || 0, notes: String(r[3] || '') };
+  });
+}
+
+// ---------- drafts that make themselves (once a day) ----------
+
+function doneSet_(key) {
+  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty(key) || '{}'); } catch (err) { return {}; }
+}
+
+function markDone_(key, id) {
+  var map = doneSet_(key);
+  map[String(id).toUpperCase()] = today_();
+  PropertiesService.getScriptProperties().setProperty(key, JSON.stringify(map));
+}
+
+// mornings: a follow-up draft for each quote with no answer after 7 days, and a reminder draft for each
+// invoice that just went overdue. each one once, each with a notice email. nothing is ever sent.
+function dailyDrafts_(force) {
+  var props = PropertiesService.getScriptProperties();
+  var now = new Date();
+  if (!force && (props.getProperty('dailyDrafts') === today_() || now.getHours() < 8)) return;
+  props.setProperty('dailyDrafts', today_());
+  var nudged = doneSet_('nudgedInvoices');
+  overdueInvoices_().forEach(function (o) {
+    if (nudged[o.number.toUpperCase()]) return;
+    try { overdueDraft_(o.number); } catch (err) { console.error('overdue draft ' + o.number + ': ' + err); }
+  });
+  var after = Number(getSetting_('Quote follow-up after (days)')) || 7;
+  var followed = doneSet_('followedQuotes');
+  var taken = linkedQuotes_();
+  var emails = {};
+  var jobs = ss_().getSheetByName(TAB.jobs);
+  if (jobs.getLastRow() > 1) jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues().forEach(function (r) {
+    var c = String(r[J.client - 1] || '').trim().toLowerCase(), e = String(r[J.email - 1] || '').trim();
+    if (c && e) emails[c] = e;
+  });
+  documentRows_().forEach(function (d) {
+    if (d.type !== 'quote' || !d.number || d.job || taken[d.number.toUpperCase()] || followed[d.number.toUpperCase()]) return;
+    if (/declin|lost|dead|cancel|accepted/i.test(d.notes)) return;
+    var date = asDate_(d.date);
+    // older quotes than a month are left alone
+    if (!date || (now - date) / 86400000 < after || (now - date) / 86400000 > 30) return;
+    try {
+      quoteFollowUp_(d, emails[d.client.toLowerCase()] || '');
+      markDone_('followedQuotes', d.number);
+    } catch (err) { console.error('quote follow-up ' + d.number + ': ' + err); }
+  });
+}
+
+function quoteFollowUp_(d, to) {
+  var first = String(d.client || '').split(/\s+/)[0] || 'there';
+  var title = quoteTitle_(d.notes) || 'the work';
+  var sent = asDate_(d.date);
+  var when = sent ? Utilities.formatDate(sent, Session.getScriptTimeZone(), 'MMMM d') : '';
+  var owner = String(LC8_BIZ.owner || '').split(' ')[0] || '';
+  var body = 'Hi ' + first + ',\n\n' +
+    'Just following up on the quote I sent' + (when ? ' on ' + when : '') + ' for ' + title + ' (' + money_(d.amount) + ', ' + d.number + '). ' +
+    'I\'ve attached it again. Happy to answer any questions or adjust anything, and I can get it on the schedule whenever you\'re ready.\n\n' +
+    'Thanks,\n' + owner + '\n' + LC8_BIZ.business_name + ' · ' + LC8_BIZ.phone;
+  var files = [];
+  var id = idFromUrl_(d.link);
+  if (id) { try { files.push(DriveApp.getFileById(id).getBlob()); } catch (err) {} }
+  makeDraft_(to, 'Following up: quote ' + d.number + ' for ' + title, body, files, 'Quote follow-up: ' + d.number + ' · ' + d.client + ' · ' + money_(d.amount));
+}
+
+// ---------- monthly summary (the 1st, 8 am) ----------
+
+function ensureMonthlyTrigger_() {
+  var has = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'monthlySummary'; });
+  if (!has) ScriptApp.newTrigger('monthlySummary').timeBased().onMonthDay(1).atHour(8).create();
+}
+
+// income (payment receipts), invoiced, materials and mileage by month: the Months tab is rewritten and
+// last month plus the year so far are emailed. for your records and your accountant; not tax advice.
+function monthlySummary() {
+  var tz = Session.getScriptTimeZone();
+  var key = function (v) { var d = asDate_(v); return d ? Utilities.formatDate(d, tz, 'yyyy-MM') : ''; };
+  var m = {};
+  var at = function (k) { return m[k] = m[k] || { invoiced: 0, paid: 0, materials: 0, miles: 0, closed: 0 }; };
+  documentRows_().forEach(function (d) {
+    var k = key(d.date);
+    if (!k) return;
+    if (d.type === 'invoice') at(k).invoiced += d.amount;
+    if (d.type === 'receipt') at(k).paid += d.amount;
+  });
+  receiptRows_().forEach(function (r) { var k = key(r.date); if (k) at(k).materials += r.amount; });
+  mileageRows_().forEach(function (r) { var k = key(r.date); if (k) at(k).miles += r.miles; });
+  var jobs = ss_().getSheetByName(TAB.jobs);
+  if (jobs.getLastRow() > 1) jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues().forEach(function (r) {
+    if (isClosed_(r[J.status - 1])) { var k = key(r[J.completed - 1]); if (k) at(k).closed++; }
+  });
+  var rate = Number(getSetting_('Mileage rate')) || 0.725;
+  var now = new Date();
+  var last = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  var lastKey = Utilities.formatDate(last, tz, 'yyyy-MM');
+  var months = Object.keys(m).filter(function (k) { return k <= lastKey; }).sort();
+  if (months.indexOf(lastKey) < 0) { at(lastKey); months.push(lastKey); months.sort(); }
+  var label = function (k) { return Utilities.formatDate(new Date(Number(k.slice(0, 4)), Number(k.slice(5)) - 1, 1), tz, 'MMM yyyy'); };
+  var round = function (n) { return Math.round(n * 100) / 100; };
+
+  var sheet = ss_().getSheetByName(TAB.months) || tab_(TAB.months, MONTHS_HEADERS);
+  sheet.clearContents();
+  var rows = [MONTHS_HEADERS].concat(months.map(function (k) {
+    var x = m[k];
+    return [label(k), round(x.invoiced), round(x.paid), round(x.materials), round(x.miles), round(x.miles * rate), x.closed];
+  }));
+  sheet.getRange(1, 1, rows.length, MONTHS_HEADERS.length).setValues(rows);
+  sheet.getRange(1, 1, 1, MONTHS_HEADERS.length).setFontWeight('bold');
+  sheet.getRange(2, 2, Math.max(1, rows.length - 1), 3).setNumberFormat('$#,##0.00');
+  sheet.getRange(2, 6, Math.max(1, rows.length - 1), 1).setNumberFormat('$#,##0.00');
+
+  var year = lastKey.slice(0, 4);
+  var ytd = months.filter(function (k) { return k.slice(0, 4) === year; });
+  var sum = function (f) { return ytd.reduce(function (a, k) { return a + m[k][f]; }, 0); };
+  var x = m[lastKey];
+  var td = function (v, b) { return '<td style="padding:4px 10px;text-align:right' + (b ? ';font-weight:bold' : '') + '">' + v + '</td>'; };
+  var table = '<table style="border-collapse:collapse"><tr>' + ['Month', 'Invoiced', 'Paid', 'Materials', 'Miles', 'Mileage deduction'].map(function (h) {
+    return '<th style="padding:4px 10px;text-align:right;border-bottom:2px solid #111">' + h + '</th>'; }).join('') + '</tr>' +
+    ytd.map(function (k) { var y = m[k]; return '<tr>' + td(label(k)) + td(money_(y.invoiced)) + td(money_(y.paid)) + td(money_(y.materials)) + td(round(y.miles)) + td(money_(y.miles * rate)) + '</tr>'; }).join('') +
+    '<tr>' + td(year + ' so far', true) + td(money_(sum('invoiced')), true) + td(money_(sum('paid')), true) + td(money_(sum('materials')), true) + td(round(sum('miles')), true) + td(money_(sum('miles') * rate), true) + '</tr></table>';
+  MailApp.sendEmail({
+    to: reportEmail_(), subject: getSetting_('Business name') + ' · ' + label(lastKey) + ' summary',
+    htmlBody: '<h2>' + escape_(label(lastKey)) + '</h2><p><b>' + money_(x.paid) + '</b> paid to you · ' + money_(x.invoiced) + ' invoiced · ' + money_(x.materials) + ' materials · ' +
+      round(x.miles) + ' miles (' + money_(x.miles * rate) + ' at $' + rate + '/mi) · ' + x.closed + ' job(s) closed.</p>' + table +
+      '<p style="color:#666">Paid = client payment receipts by date. Materials = everything on the Receipts tab (jobs and shop). Mileage at the IRS standard rate in Settings. ' +
+      'For your records and your accountant, not tax advice. <a href="' + ss_().getUrl() + '">Months tab</a></p>'
+  });
 }
 
 // ---------- helpers ----------
