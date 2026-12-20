@@ -204,9 +204,9 @@ function doPost(e) {
 
     ensureHeaders_();
     if (body.action === 'receipt') {
-      addReceipt_(body);
+      var r = addReceipt_(body);
       updateJobStats_();
-      return reply_({ ok: true, saved: true });
+      return reply_({ ok: true, saved: true, message: r.message });
     }
 
     var added = addJobs_(jobs, body.newJobs || []);
@@ -318,21 +318,46 @@ function logStudio_(list) {
 }
 
 // a receipt from the Siri shortcut (or anything else that posts one). the photo is optional.
+// the photo goes in the job's own Drive folder (Jobs tab "Drive folder" column) > Receipts,
+// or Lucky Catalog 8 > Receipts when the job has no folder yet.
 function addReceipt_(b) {
   var amount = Number(String(b.amount || '').replace(/[^0-9.]/g, '')) || 0;
   var job = String(b.job || SHOP).trim();
   var bill = /^(y|yes|true|1)$/i.test(String(b.bill || '').trim()) ? 'Yes' : 'No';
+  var vendor = String(b.vendor || '').trim();
   var photoUrl = '', fileId = '';
   if (b.photo) {
-    var biz = String(getSetting_('Business name') || 'Lucky Catalog 8');
-    var folder = child_(child_(DriveApp.getRootFolder(), biz), 'Receipts');
+    var folder = child_(receiptParent_(job), 'Receipts');
     var stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HHmm');
-    var blob = Utilities.newBlob(Utilities.base64Decode(String(b.photo).replace(/^data:[^,]+,/, '')), b.photoType || 'image/jpeg', stamp + ' ' + job + '.jpg');
+    // Shortcuts' Base64 Encode can add line breaks; strip them before decoding
+    var data = String(b.photo).replace(/^data:[^,]+,/, '').replace(/\s/g, '');
+    var blob = Utilities.newBlob(Utilities.base64Decode(data), b.photoType || 'image/jpeg', stamp + ' ' + job + (vendor ? ' ' + vendor : '') + '.jpg');
     var file = folder.createFile(blob);
     photoUrl = file.getUrl();
     fileId = file.getId();
   }
-  ss_().getSheetByName(TAB.receipts).appendRow([new Date(), job, String(b.vendor || ''), amount, bill, photoUrl, fileId, String(b.notes || '')]);
+  ss_().getSheetByName(TAB.receipts).appendRow([new Date(), job, vendor, amount, bill, photoUrl, fileId, String(b.notes || '')]);
+  var message = 'Saved $' + amount.toFixed(2) + (vendor ? ' at ' + vendor : '') + ' for ' + job + (bill === 'Yes' ? ', on the invoice' : '') + (fileId ? ', with photo.' : '.');
+  return { message: message };
+}
+
+// the job's Drive folder from the Jobs tab, if it has one
+function receiptParent_(job) {
+  var biz = String(getSetting_('Business name') || 'Lucky Catalog 8');
+  var fallback = child_(DriveApp.getRootFolder(), biz);
+  var jobs = ss_().getSheetByName(TAB.jobs);
+  if (!jobs || jobs.getLastRow() < 2) return fallback;
+  var headers = jobs.getRange(1, 1, 1, jobs.getLastColumn()).getValues()[0];
+  var col = headers.indexOf('Drive folder');
+  if (col < 0) return fallback;
+  var rows = jobs.getRange(2, 1, jobs.getLastRow() - 1, col + 1).getValues();
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][0]).trim().toLowerCase() !== job.toLowerCase()) continue;
+    var m = /folders\/([-\w]{20,})/.exec(String(rows[i][col])) || /^([-\w]{20,})$/.exec(String(rows[i][col]).trim());
+    if (!m) return fallback;
+    try { return DriveApp.getFolderById(m[1]); } catch (err) { return fallback; }
+  }
+  return fallback;
 }
 
 function addJobs_(jobs, names) {
