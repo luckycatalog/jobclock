@@ -1,7 +1,7 @@
 {
   "$schema": "https://apps.bridgething.com/schemas/catalog/v1.json",
   "schema": "catalog.v1",
-  "updated_at": "2026-12-20T03:30:21.615Z",
+  "updated_at": "2026-12-20T14:02:28.553Z",
   "repo": {
     "name": "Layson Studio",
     "description": "Shop tools by Layson Studio.",
@@ -22,6 +22,20 @@
       "homepage": "https://github.com/luckycatalog/jobclock",
       "source": "https://github.com/luckycatalog/jobclock",
       "versions": [
+        {
+          "version": "0.8.0",
+          "released_at": "2026-12-20T14:02:28.363Z",
+          "download": {
+            "url": "https://luckycatalog.github.io/jobclock/r/01a28a63-ea9b-7aa1-8901-ad219c4153c6/0.8.0.zip",
+            "size": 113452,
+            "sha256": "b7dae5650aac31191ef28e4cde6c3f3d08e1bf61c246bd482e17b6d13ef8d839"
+          },
+          "permissions": [
+            "net.fetch"
+          ],
+          "min_libbridgething_version": "0.17.1",
+          "changelog": "- Office > Mark paid: pick a job with an unpaid invoice, then how they paid (Zelle, Venmo, Wire, Cash, Check, Card). The sheet makes a branded payment receipt (LC8-R…), files it in the job folder, logs it and emails it to you.\n- Office > New quote: type the client, what it's for, and dial the price. The sheet makes a branded quote (LC8-Q…), files it in Quotes, logs it and emails it to you. It then shows up under + New job's \"From a quote?\".\n- Office > Job file (was Job summary): a branded private PDF with the striped yellow mascot: price, hours, $/hr vs your day rate, documents, receipts and the time log, saved in the job folder and emailed with the job's quote, invoice and receipt PDFs.\n- Office > Overdue: unpaid invoices past 14 days (the Office row shows how many). Pick one and a friendly reminder lands in your Gmail drafts, addressed to the client with the invoice attached. Nothing is sent.\n- Office > Close a job: for done jobs that are finished and paid. It leaves Jobo, even the Archive, and its Drive folder moves to Jobs > Closed. The sheet keeps everything; set Status back to Done to bring it back.\n- Add material in a job's task list: dial the cost, then In the price or Add to invoice. It goes on the Receipts tab like a receipt with no photo.\n- Needs the matching sheet script (Code.gs and BrandedPdf.gs)."
+        },
         {
           "version": "0.7.2",
           "released_at": "2026-12-20T03:30:21.600Z",
