@@ -10,6 +10,9 @@
  *   - quotes: Jobo offers open quotes (Documents tab) when adding a job; the Quote column links them,
  *     and the quote's PDF moves into the job's folder. You can also type a quote number into the Quote column.
  *   - renames: rename a job on Jobo or in the Job column; Log, Receipts, Documents and the folder follow
+ *   - Jobo Office also: Mark paid (branded client receipt), New quote (branded quote), Overdue (Gmail reminder
+ *     draft to the client, never sent), Job file (branded private PDF), Close a job; Add material on a job
+ *   - job life: Active (on Jobo) > Done (Jobo's Archive, still reopenable) > Closed (off Jobo, folder in Jobs > Closed)
  *
  * Setup (once):
  *   1. In the sheet: Extensions > Apps Script. Paste this file over the sample code and save.
@@ -23,6 +26,7 @@
  *
  * Branded invoices need a second file: in Apps Script click + > Script, name it BrandedPdf, paste sheet/BrandedPdf.gs.
  * Then run testBrandedInvoice once and approve the new permission (it downloads fonts from this repo); it emails a sample.
+ * Since Jobo 0.8.0: run testNewDocs once and approve Gmail (Overdue writes reminder drafts); it emails sample receipt, quote and job file.
  *
  * After changing this code later: Deploy > Manage deployments > edit (pencil) > Version: New version > Deploy.
  * That keeps the same URL, so nothing changes on the Car Thing.
@@ -46,9 +50,12 @@ function ss_() {
 
 // Jobs tab columns (1-based)
 var J = { job: 1, client: 2, email: 3, address: 4, price: 5, status: 6, completed: 7, hours: 8, materials: 9, rate: 10, invoice: 11, notes: 12,
-  reopened: 13, hoursBefore: 14, billExtra: 15, extraPrice: 16, extraInvoice: 17, folder: 18, quote: 19 };
+  reopened: 13, hoursBefore: 14, billExtra: 15, extraPrice: 16, extraInvoice: 17, folder: 18, quote: 19, paid: 20 };
 var JOB_HEADERS = ['Job', 'Client', 'Client email', 'Client address', 'Price', 'Status', 'Completed', 'Hours', 'Materials (in price)', 'Effective $/hr', 'Invoice', 'Notes',
-  'Reopened', 'Hours before reopen', 'Bill extra work?', 'Extra price', 'Extra invoice', 'Drive folder', 'Quote'];
+  'Reopened', 'Hours before reopen', 'Bill extra work?', 'Extra price', 'Extra invoice', 'Drive folder', 'Quote', 'Paid'];
+var STATUSES = ['Active', 'Done', 'Closed'];
+var CLOSED = 'Closed';
+var CLOSED_FOLDER = 'Closed';
 
 // Documents tab (written by the lc8-documents skill): every invoice, quote and payment receipt
 var D = { number: 1, type: 2, date: 3, job: 4, client: 5, amount: 6, related: 7, link: 8, notes: 9 };
@@ -74,6 +81,12 @@ var SETTINGS_DEFAULTS = [
   ['Payment terms', 'Due on receipt'],
   ['Invoice prefix', 'LC8-'],
   ['Next invoice number', 1001],
+  ['Quote prefix', 'LC8-Q'],
+  ['Next quote number', 1001],
+  ['Receipt prefix', 'LC8-R'],
+  ['Next receipt number', 1001],
+  ['Overdue after (days)', 14],
+  ['Day rate', 600],
   ['Report email', ''],
   ['Receipt form', ''],
   ['Receipt form id', ''],
@@ -86,8 +99,7 @@ function setup() {
   ss.setSpreadsheetTimeZone(Session.getScriptTimeZone());
 
   var jobs = tab_(TAB.jobs, JOB_HEADERS);
-  var status = SpreadsheetApp.newDataValidation().requireValueInList(['Active', 'Done'], true).build();
-  jobs.getRange(2, J.status, 999, 1).setDataValidation(status);
+  ensureStatusRule_(true);
   jobs.getRange(2, J.price, 999, 1).setNumberFormat('$#,##0.00');
   jobs.getRange(2, J.materials, 999, 2).setNumberFormat('$#,##0.00');
   jobs.getRange(2, J.completed, 999, 1).setNumberFormat('yyyy-mm-dd');
@@ -192,7 +204,7 @@ function doGet(e) {
   if (p.token !== SYNC_KEY) return reply_({ ok: false, error: 'wrong sync key' });
   var names = activeJobs_().map(function (j) { return j.name; });
   names.push(SHOP);
-  return reply_({ ok: true, jobs: activeJobs_(), names: names, quotes: openQuotes_() });
+  return reply_({ ok: true, jobs: activeJobs_(), names: names, quotes: openQuotes_(), archive: archivedJobs_(), overdue: overdueInvoices_() });
 }
 
 function doPost(e) {
@@ -220,6 +232,7 @@ function doPost(e) {
     }
 
     var renamed = renameJobs_(body.renameJobs || []);
+    var materials = addMaterials_(body.materials || []);
     var added = addJobs_(jobs, body.newJobs || []);
     if (added) ensureJobFolders_();
     linkQuotes_(body.jobQuotes || []);
@@ -229,10 +242,11 @@ function doPost(e) {
     var studio = logStudio_(body.studio || []);
     var finished = markJobsDone_(jobs, body.doneJobs || []);
     var removed = deleteJobs_(jobs, log, body.deleteJobs || []);
-    if (received.length || added || finished || removed || reopened || priced || renamed) updateJobStats_();
-    if (added || finished || removed || reopened || renamed) refreshJobChoices_();
+    var closed = closeJobs_(body.closeJobs || []);
+    if (received.length || added || finished || removed || reopened || priced || renamed || materials.length) updateJobStats_();
+    if (added || finished || removed || reopened || renamed || closed.length) refreshJobChoices_();
 
-    var result = { ok: true, received: received, studio: studio, jobs: activeJobs_(), archive: archivedJobs_(), quotes: openQuotes_() };
+    var result = { ok: true, received: received, studio: studio, materials: materials, closed: closed, jobs: activeJobs_(), archive: archivedJobs_(), quotes: openQuotes_() };
     lock.releaseLock();
     lock = null;
     // office actions from Jobo run after the data above is in
@@ -253,7 +267,40 @@ function doPost(e) {
       result.already = inv.already;
       if (inv.error) result.invoiceError = inv.error;
     }
-    if (body.run === 'job' && body.job) { jobSummaryNow(body.job); result.ran = 'job'; }
+    if (body.run === 'job' && body.job) {
+      result.ran = 'job';
+      try { jobFileNow_(String(body.job)); } catch (err) { result.problems = [String(err && err.message || err)]; }
+    }
+    if (body.run === 'paid' && body.job) {
+      result.ran = 'paid';
+      try {
+        var paid = markPaid_(String(body.job), String(body.method || ''));
+        result.made = paid.made;
+        result.problems = paid.problems;
+        result.already = paid.already;
+      } catch (err) { result.problems = [String(err && err.message || err)]; }
+    }
+    if (body.run === 'quote' && body.quote) {
+      result.ran = 'quote';
+      try {
+        var q = makeQuote_(body.quote);
+        result.made = q.made;
+        result.problems = q.problems;
+      } catch (err) { result.problems = [String(err && err.message || err)]; }
+    }
+    if (body.run === 'nudge' && body.invoice) {
+      result.ran = 'nudge';
+      try {
+        var n = overdueDraft_(String(body.invoice));
+        result.made = n.made;
+        result.problems = n.problems;
+      } catch (err) { result.problems = [String(err && err.message || err)]; }
+    }
+    if (result.ran && result.ran !== 'report') {
+      result.archive = archivedJobs_();
+      result.quotes = openQuotes_();
+    }
+    result.overdue = overdueInvoices_();
     return reply_(result);
   } finally {
     if (lock) lock.releaseLock();
@@ -307,12 +354,15 @@ function archivedJobs_() {
   var jobs = ss_().getSheetByName(TAB.jobs);
   if (!jobs || jobs.getLastRow() < 2) return [];
   var totals = secondsByJob_();
+  var bills = billing_();
   var out = [];
   jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues().forEach(function (r) {
     var name = String(r[J.job - 1]).trim();
     if (!name || String(r[J.status - 1]).trim().toLowerCase() !== 'done') return;
     var done = asDate_(r[J.completed - 1]);
-    out.push({ name: name, totalSeconds: totals[name] || 0, price: Number(r[J.price - 1]) || 0, completed: done ? done.getTime() : 0 });
+    var b = bills[name.toLowerCase()] || { invoiced: 0, unpaid: 0, unpaidNumbers: [] };
+    out.push({ name: name, totalSeconds: totals[name] || 0, price: Number(r[J.price - 1]) || 0, completed: done ? done.getTime() : 0,
+      invoiced: b.invoiced, unpaid: b.unpaid, unpaidNumbers: b.unpaidNumbers });
   });
   out.sort(function (a, b) { return b.completed - a.completed; });
   return out.slice(0, 40);
@@ -387,7 +437,7 @@ function markJobsDone_(jobs, names) {
   var count = 0;
   data.forEach(function (r, i) {
     if (!want[String(r[J.job - 1]).trim().toLowerCase()]) return;
-    if (String(r[J.status - 1]).toLowerCase() !== 'done') jobs.getRange(i + 2, J.status).setValue('Done');
+    if (!isFinished_(r[J.status - 1])) jobs.getRange(i + 2, J.status).setValue('Done');
     if (!r[J.completed - 1]) jobs.getRange(i + 2, J.completed).setValue(new Date());
     count++;
   });
@@ -458,7 +508,7 @@ function activeJobs_() {
     jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues().forEach(function (r) {
       var name = String(r[J.job - 1]).trim();
       if (!name || name === SHOP) return;
-      if (String(r[J.status - 1]).trim().toLowerCase() === 'done') return;
+      if (isFinished_(r[J.status - 1])) return;
       out.push({ name: name, totalSeconds: totals[name] || 0, price: Number(r[J.price - 1]) || 0, extraPrice: String(r[J.billExtra - 1]) === 'Yes' ? Number(r[J.extraPrice - 1]) || 0 : 0, reopened: !!r[J.reopened - 1] });
     });
   }
@@ -550,11 +600,13 @@ function onEdit(e) {
   }
   if (e.range.getColumn() !== J.status) return;
   var completed = sheet.getRange(e.range.getRow(), J.completed);
-  if (String(e.value).toLowerCase() === 'done') {
+  if (isFinished_(e.value)) {
     if (!completed.getValue()) completed.setValue(new Date());
   } else {
     completed.clearContent();
   }
+  // Closed files the job's folder in Jobs > Closed; any other status brings it back
+  if (isClosed_(e.value) || isClosed_(e.oldValue)) { try { syncClosedFolders_(); refreshJobChoices_(); } catch (err) {} }
 }
 
 function hourly() {
@@ -563,6 +615,8 @@ function hourly() {
   refreshJobChoices_();
   ensureJobFolders_();
   fileLinkedQuotes_();
+  ensureStatusRule_();
+  try { syncClosedFolders_(); } catch (err) { console.error('closed folders: ' + err); }
   try { makeRequestedInvoices_(); } catch (err) { console.error('invoices: ' + err); }
 }
 
@@ -607,7 +661,7 @@ function documentRows_() {
   if (!sheet || sheet.getLastRow() < 2) return [];
   return sheet.getRange(2, 1, sheet.getLastRow() - 1, 9).getValues().map(function (r, i) {
     return { row: i + 2, number: String(r[D.number - 1]).trim(), type: String(r[D.type - 1]).trim().toLowerCase(), date: r[D.date - 1], job: String(r[D.job - 1]).trim(),
-      client: String(r[D.client - 1]).trim(), amount: Number(String(r[D.amount - 1]).replace(/[^0-9.]/g, '')) || 0, link: String(r[D.link - 1]).trim(), notes: String(r[D.notes - 1]) };
+      client: String(r[D.client - 1]).trim(), amount: Number(String(r[D.amount - 1]).replace(/[^0-9.]/g, '')) || 0, related: String(r[D.related - 1]).trim(), link: String(r[D.link - 1]).trim(), notes: String(r[D.notes - 1]) };
   });
 }
 
@@ -630,7 +684,7 @@ function openQuotes_() {
       .filter(function (d) { return d.type === 'quote' && d.number && !taken[d.number.toUpperCase()] && !/declin|lost|dead|cancel/i.test(d.notes); })
       .reverse()
       .slice(0, 20)
-      .map(function (d) { return { number: d.number, job: d.job, client: d.client, amount: d.amount }; });
+      .map(function (d) { return { number: d.number, job: d.job || quoteTitle_(d.notes), client: d.client, amount: d.amount }; });
   } catch (err) {
     return [];
   }
@@ -937,89 +991,9 @@ function onOpen() {
     .addToUi();
 }
 
-// one job, all time: emailed as a PDF. run it from Jobo's Office menu or the editor.
+// one job, all time: the branded private job file (BrandedPdf.gs), emailed. Jobo's Office > Job file runs this.
 function jobSummaryNow(name) {
-  var pdf = jobSummaryPdf_(String(name || '').trim());
-  MailApp.sendEmail({ to: reportEmail_(), subject: pdf.getName().replace(/\.pdf$/, ''), htmlBody: '<p>Job summary attached.</p>', attachments: [pdf] });
-  return pdf.getName();
-}
-
-function jobSummaryPdf_(name) {
-  updateJobStats_();
-  var ss = ss_();
-  var tz = Session.getScriptTimeZone();
-  var biz = String(getSetting_('Business name') || 'Lucky Catalog 8');
-  var e = escape_;
-  var money = function (n) { return '$' + (Math.round(n * 100) / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','); };
-  var hrs = function (sec) { return (Math.round((sec / 3600) * 100) / 100).toFixed(2); };
-  var fmt = function (d) { var x = asDate_(d); return x ? Utilities.formatDate(x, tz, 'EEE MMM d, yyyy') : '–'; };
-
-  var row = null;
-  var jobs = ss.getSheetByName(TAB.jobs);
-  if (jobs.getLastRow() > 1) {
-    jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues().forEach(function (r) {
-      if (String(r[J.job - 1]).trim().toLowerCase() === name.toLowerCase()) row = r;
-    });
-  }
-  if (!row) throw new Error('No job called ' + name);
-  name = String(row[J.job - 1]).trim();
-
-  var tasks = {}, days = {}, total = 0, first = null, last = null;
-  var log = ss.getSheetByName(TAB.log);
-  if (log.getLastRow() > 1) {
-    log.getRange(2, 1, log.getLastRow() - 1, 6).getValues().forEach(function (r) {
-      if (String(r[1]).trim() !== name || String(r[5]) === 'Shop') return;
-      var secs = Number(r[4]) || 0, d = asDate_(r[0]);
-      tasks[r[2]] = (tasks[r[2]] || 0) + secs;
-      total += secs;
-      if (d) {
-        var k = Utilities.formatDate(d, tz, 'yyyy-MM-dd');
-        days[k] = (days[k] || 0) + secs;
-        if (!first || d < first) first = d;
-        if (!last || d > last) last = d;
-      }
-    });
-  }
-  var receipts = receiptRows_().filter(function (r) { return r.job === name; });
-  var mats = receipts.reduce(function (a, r) { return a + r.amount; }, 0);
-  var billedMats = receipts.filter(function (r) { return r.bill; }).reduce(function (a, r) { return a + r.amount; }, 0);
-  var price = Number(row[J.price - 1]) || 0;
-  var extra = String(row[J.billExtra - 1]) === 'Yes' ? Number(row[J.extraPrice - 1]) || 0 : 0;
-  var earned = price + extra;
-  var hours = total / 3600;
-  var before = Number(row[J.hoursBefore - 1]) || 0;
-
-  var line = function (k, v) { return '<tr><td class="k">' + k + '</td><td>' + v + '</td></tr>'; };
-  var html = '<html><head><style>body{font-family:Helvetica,Arial,sans-serif;color:#16181b;font-size:10.5pt;margin:0}' +
-    '.top{padding:16px 22px 10px;border-top:14px solid #16181b;border-bottom:8px solid #2fb35a}.kicker{color:#8a6400;font-size:9pt;font-weight:bold;letter-spacing:3px}' +
-    '.name{font-size:24pt;font-weight:bold;margin-top:4px}.wrap{padding:6px 22px 20px}h2{font-size:12pt;letter-spacing:2px;text-transform:uppercase;border-bottom:2px solid #16181b;padding-bottom:3px;margin:18px 0 8px}' +
-    'table{border-collapse:collapse;width:100%}td,th{padding:5px 6px;border-bottom:1px solid #e2e0da;text-align:left}th{font-size:8.5pt;text-transform:uppercase;color:#555}.k{width:38%;color:#555}.num{text-align:right}.muted{color:#777}' +
-    '</style></head><body><div class="top"><div class="kicker">' + e(biz.toUpperCase()) + ' · JOB SUMMARY</div><div class="name">' + e(name) + '</div></div><div class="wrap">';
-  html += '<h2>Overview</h2><table>' +
-    line('Status', e(String(row[J.status - 1] || '')) + (row[J.reopened - 1] ? ' (reopened ' + fmt(row[J.reopened - 1]) + ')' : '')) +
-    line('Client', e(String(row[J.client - 1] || '–'))) +
-    line('Quoted price', price ? money(price) : '<span class="muted">not set</span>') +
-    (row[J.reopened - 1] ? line('Extra work', String(row[J.billExtra - 1]) === 'Yes' ? 'Billed, ' + money(extra) + (row[J.extraInvoice - 1] ? (isRequested_(row[J.extraInvoice - 1]) ? ' (invoice requested)' : ' (invoiced)') : ' (invoice when done)') : 'Not billed') : '') +
-    line('Invoice', row[J.invoice - 1] ? e(String(row[J.invoice - 1]).replace(/^=HYPERLINK\("[^"]*","([^"]*)"\)$/, '$1')) : '<span class="muted">none yet</span>') +
-    line('Completed', fmt(row[J.completed - 1])) +
-    line('Hours logged', hrs(total) + 'h' + (row[J.reopened - 1] ? ' <span class="muted">(' + before + 'h original, ' + (Math.round((hours - before) * 100) / 100) + 'h after reopening)</span>' : '')) +
-    line('Worked', first ? fmt(first) + (last && +last !== +first ? ' to ' + fmt(last) : '') + ' · ' + Object.keys(days).length + ' day(s)' : '<span class="muted">no time logged yet</span>') +
-    line('Materials', money(mats) + (billedMats ? ' <span class="muted">(' + money(billedMats) + ' billed on invoice)</span>' : '')) +
-    line('Effective $/hr', hours > 0 && earned > 0 ? money((earned - (mats - billedMats)) / hours) : '<span class="muted">needs a price and logged hours</span>') +
-    '</table>';
-  var tnames = Object.keys(tasks).sort(function (a, b) { return tasks[b] - tasks[a]; });
-  html += '<h2>Time by task</h2>' + (tnames.length ? '<table><tr><th>Task</th><th class="num">Hours</th><th class="num">Share</th></tr>' + tnames.map(function (t) {
-    return '<tr><td>' + e(t) + '</td><td class="num">' + hrs(tasks[t]) + 'h</td><td class="num muted">' + Math.round((tasks[t] / total) * 100) + '%</td></tr>';
-  }).join('') + '</table>' : '<p class="muted">No time logged yet.</p>');
-  html += '<h2>Receipts</h2>' + (receipts.length ? '<table><tr><th>Date</th><th>Vendor</th><th>On invoice?</th><th class="num">Amount</th></tr>' + receipts.map(function (r) {
-    return '<tr><td>' + fmt(r.date) + '</td><td>' + e(r.vendor || r.notes) + '</td><td>' + (r.bill ? 'Yes' : 'No') + '</td><td class="num">' + money(r.amount) + '</td></tr>';
-  }).join('') + '</table>' : '<p class="muted">No receipts.</p>');
-  html += '<p class="muted" style="font-size:8.5pt;margin-top:18px">Private records. Made by Jobo on ' + e(Utilities.formatDate(new Date(), tz, 'EEE MMM d, yyyy h:mm a')) + '.</p></div></body></html>';
-
-  var fname = biz + ' job summary ' + name + ' ' + Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
-  var pdf = Utilities.newBlob(html, 'text/html', fname + '.html').getAs('application/pdf').setName(fname + '.pdf');
-  child_(child_(DriveApp.getRootFolder(), biz), 'Job summaries').createFile(pdf);
-  return pdf;
+  return jobFileNow_(String(name || '').trim());
 }
 
 function weekData_(week) {
@@ -1327,7 +1301,7 @@ function requestInvoice_(jobName) {
   for (var i = 0; i < data.length; i++) {
     var r = data[i];
     var name = String(r[J.job - 1]).trim();
-    if (name.toLowerCase() !== only || String(r[J.status - 1]).toLowerCase() !== 'done') continue;
+    if (name.toLowerCase() !== only || !isFinished_(r[J.status - 1])) continue;
     var row = i + 2;
     var inv = r[J.invoice - 1];
     var extra = r[J.extraInvoice - 1];
@@ -1489,7 +1463,8 @@ var ASSET_SHA256 = {
   'jspdf.umd.min.js': 'e6551fcdc32f09d6853b2c5126d18d01d9447e0da618a41a11ebeee0f6c20d54',
   'DejaVuSans.ttf': 'ae7b7855e115a5966d8b1b3f80f254ccc117ec86f9965e202ee2940453837280',
   'DejaVuSans-Bold.ttf': '5c1247acef7f2b8522a31742c76d6adcb5569bacc0be7ceaa4dc39dd252ce895',
-  'mascot.png': '95899340a7f7e2179cf7af3016ac6122bf891f6720e51387d46eb82216a41aec'
+  'mascot.png': '95899340a7f7e2179cf7af3016ac6122bf891f6720e51387d46eb82216a41aec',
+  'mascot-private.png': '04cc6625909ded6bb6356699eb442ca0773621f3bdd469793b2a525259dc39d7'
 };
 
 function fetchAsset_(name) {
@@ -1501,7 +1476,7 @@ function fetchAsset_(name) {
   return bytes;
 }
 
-function brandAssets_() {
+function brandAssets_(withPrivate) {
   var g = globalThis;
   lc8Polyfill_(g);
   if (!g.jspdf) (0, eval)(Utilities.newBlob(fetchAsset_('jspdf.umd.min.js')).getDataAsString());
@@ -1509,8 +1484,13 @@ function brandAssets_() {
     jsPDF: g.jspdf.jsPDF,
     regular: Utilities.base64Encode(fetchAsset_('DejaVuSans.ttf')),
     bold: Utilities.base64Encode(fetchAsset_('DejaVuSans-Bold.ttf')),
-    mascot: Utilities.base64Encode(fetchAsset_('mascot.png'))
+    mascot: Utilities.base64Encode(fetchAsset_('mascot.png')),
+    privateMascot: withPrivate ? Utilities.base64Encode(fetchAsset_('mascot-private.png')) : ''
   };
+}
+
+function pdfBlob_(bytes, name) {
+  return Utilities.newBlob(Array.prototype.slice.call(bytes).map(function (b) { return b > 127 ? b - 256 : b; }), 'application/pdf', name);
 }
 
 // run from the Apps Script editor to check the branded PDF: emails a sample invoice (no number used, nothing logged)
@@ -1521,6 +1501,24 @@ function testBrandedInvoice() {
     payment_terms: String(getSetting_('Payment terms') || '') });
   var blob = Utilities.newBlob(Array.prototype.slice.call(bytes).map(function (b) { return b > 127 ? b - 256 : b; }), 'application/pdf', 'Sample invoice.pdf');
   MailApp.sendEmail({ to: reportEmail_(), subject: 'Sample branded invoice (test)', body: 'Test PDF from the sheet script. Nothing was logged.', attachments: [blob] });
+}
+
+// run from the Apps Script editor after updating: approves Gmail drafts (for Overdue) and emails a sample
+// receipt, quote and private job file. no numbers used, nothing logged, nothing sent to clients.
+function testNewDocs() {
+  GmailApp.getDrafts();
+  var a = brandAssets_(true);
+  var date = today_();
+  var client = { name: 'Sample client', email: 'client@example.com', address: '1 Example St, Brooklyn, NY' };
+  var receipt = pdfBlob_(lc8DocPdf_(a.jsPDF, a, { type: 'receipt', number: 'LC8-R-SAMPLE', date: date, job: 'Sample job', client: client,
+    items: [{ description: 'Payment for invoice LC8-SAMPLE: Sample job', amount: 1200 }], paid_date: date, payment_method: 'Zelle', invoice_ref: 'LC8-SAMPLE' }), 'Sample receipt.pdf');
+  var quote = pdfBlob_(lc8DocPdf_(a.jsPDF, a, { type: 'quote', number: 'LC8-Q-SAMPLE', date: date, job: 'Sample pedestal', client: { name: 'Sample client' },
+    items: [{ description: 'Sample pedestal', amount: 1800 }] }), 'Sample quote.pdf');
+  var job = pdfBlob_(lc8JobFilePdf_(a.jsPDF, a, { job: 'Sample job', client: 'Sample client', price: 1200, status: 'Done', completed: date, made: date,
+    log: [{ date: date, task: 'Fab', hours: 6 }, { date: date, task: 'Install', hours: 2.5 }], receipts: [{ date: date, vendor: 'Sample vendor', amount: 84.5, add_to_invoice: false }],
+    documents: [{ number: 'LC8-SAMPLE', type: 'Invoice', date: date, amount: 1200 }] }), 'Sample job file.pdf');
+  MailApp.sendEmail({ to: reportEmail_(), subject: 'Sample receipt, quote and job file (test)', body: 'Test PDFs from the sheet script. Nothing was logged.', attachments: [receipt, quote, job] });
+  console.log(JSON.stringify({ archive: archivedJobs_(), overdue: overdueInvoices_() }));
 }
 
 function cellText_(v) {
@@ -1560,6 +1558,381 @@ function removeTrigger_(handler) {
       if (t.getHandlerFunction() === handler) ScriptApp.deleteTrigger(t);
     });
   } catch (err) {}
+}
+
+// ---------- job life: done, closed ----------
+
+function isFinished_(v) {
+  var s = String(v || '').trim().toLowerCase();
+  return s === 'done' || s === 'closed';
+}
+
+function isClosed_(v) {
+  return String(v || '').trim().toLowerCase() === 'closed';
+}
+
+// the Status column's dropdown: Active, Done, Closed (set once per version of the list)
+function ensureStatusRule_(force) {
+  var props = PropertiesService.getScriptProperties();
+  if (!force && props.getProperty('statusRule') === STATUSES.join('|')) return;
+  var jobs = ss_().getSheetByName(TAB.jobs);
+  if (!jobs) return;
+  jobs.getRange(2, J.status, Math.max(999, jobs.getMaxRows() - 1), 1)
+    .setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(STATUSES, true).build());
+  props.setProperty('statusRule', STATUSES.join('|'));
+}
+
+// Jobo's Close a job: status Closed (it leaves Jobo, even the Archive), folder moves to Jobs > Closed.
+// nothing is deleted. set the Status back to Done in the sheet to bring it back.
+function closeJobs_(names) {
+  if (!names.length) return [];
+  var jobs = ss_().getSheetByName(TAB.jobs);
+  if (!jobs || jobs.getLastRow() < 2) return names;
+  var want = {};
+  names.forEach(function (n) { want[currentName_(n).toLowerCase()] = true; });
+  var data = jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues();
+  data.forEach(function (r, i) {
+    if (!want[String(r[J.job - 1]).trim().toLowerCase()]) return;
+    jobs.getRange(i + 2, J.status).setValue(CLOSED);
+    if (!r[J.completed - 1]) jobs.getRange(i + 2, J.completed).setValue(new Date());
+  });
+  SpreadsheetApp.flush();
+  try { syncClosedFolders_(); } catch (err) { console.error('closed folders: ' + err); }
+  return names;
+}
+
+// a closed job's folder lives in Jobs > Closed; a job that isn't closed has its folder back in Jobs
+function syncClosedFolders_() {
+  var jobs = ss_().getSheetByName(TAB.jobs);
+  if (!jobs || jobs.getLastRow() < 2) return 0;
+  var data = jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues();
+  var parent = null, closedDir = null, moved = 0;
+  data.forEach(function (r) {
+    var id = idFromUrl_(String(r[J.folder - 1]));
+    if (!id) return;
+    if (!parent) { parent = jobsFolder_(); closedDir = child_(parent, CLOSED_FOLDER); }
+    try {
+      var folder = DriveApp.getFolderById(id);
+      var inClosed = false, inJobs = false;
+      var ps = folder.getParents();
+      while (ps.hasNext()) {
+        var pid = ps.next().getId();
+        if (pid === closedDir.getId()) inClosed = true;
+        if (pid === parent.getId()) inJobs = true;
+      }
+      if (isClosed_(r[J.status - 1]) && inJobs) { folder.moveTo(closedDir); moved++; }
+      if (!isClosed_(r[J.status - 1]) && inClosed) { folder.moveTo(parent); moved++; }
+    } catch (err) {
+      // a folder the script can't reach stays where it is
+    }
+  });
+  return moved;
+}
+
+// ---------- billing: who has paid ----------
+
+// invoices per job (Documents tab) and which ones a payment receipt covers (receipt's Related to)
+function billing_() {
+  var out = {};
+  var paid = {};
+  var rows = documentRows_();
+  rows.forEach(function (d) {
+    if (d.type !== 'receipt') return;
+    String(d.related || '').split(/[,\s]+/).forEach(function (n) { if (n) paid[n.toUpperCase()] = d.number; });
+  });
+  rows.forEach(function (d) {
+    if (d.type !== 'invoice' || !d.number || /void|cancel/i.test(d.notes)) return;
+    var key = d.job.toLowerCase();
+    var b = out[key] = out[key] || { invoiced: 0, unpaid: 0, unpaidNumbers: [], invoices: [] };
+    b.invoiced += d.amount;
+    var isPaid = !!paid[d.number.toUpperCase()];
+    b.invoices.push({ number: d.number, amount: d.amount, date: d.date, link: d.link, job: d.job, client: d.client, paid: isPaid, receipt: paid[d.number.toUpperCase()] || '' });
+    if (!isPaid) { b.unpaid += d.amount; b.unpaidNumbers.push(d.number); }
+  });
+  return out;
+}
+
+// unpaid invoices older than "Overdue after (days)" (14), oldest first, for Jobo's Office > Overdue
+function overdueInvoices_() {
+  try {
+    var after = Number(getSetting_('Overdue after (days)')) || 14;
+    var bills = billing_();
+    var now = new Date();
+    var out = [];
+    Object.keys(bills).forEach(function (k) {
+      bills[k].invoices.forEach(function (inv) {
+        var d = asDate_(inv.date);
+        if (inv.paid || !d) return;
+        var days = Math.floor((now - d) / 86400000);
+        if (days < after) return;
+        out.push({ number: inv.number, job: inv.job, client: inv.client, amount: inv.amount, days: days });
+      });
+    });
+    out.sort(function (a, b) { return b.days - a.days; });
+    return out.slice(0, 20);
+  } catch (err) {
+    return [];
+  }
+}
+
+// ---------- numbering and filing ----------
+
+function nextNumber_(prefixKey, nextKey, defPrefix, defNext) {
+  var settings = settingsMap_();
+  var prefix = String(settings[prefixKey] || defPrefix);
+  var next = Number(settings[nextKey]) || defNext;
+  return { number: prefix + next, commit: function () { setSetting_(nextKey, next + 1); } };
+}
+
+function documentsTab_() {
+  var docs = ss_().getSheetByName(TAB.documents) || ss_().insertSheet(TAB.documents);
+  if (docs.getLastRow() === 0) docs.appendRow(['Number', 'Type', 'Date', 'Job', 'Client', 'Amount', 'Related to', 'File link', 'Notes']);
+  return docs;
+}
+
+function jobRow_(name) {
+  var jobs = ss_().getSheetByName(TAB.jobs);
+  if (!jobs || jobs.getLastRow() < 2) return null;
+  var want = currentName_(name).toLowerCase();
+  var data = jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues();
+  for (var i = 0; i < data.length; i++) {
+    if (String(data[i][J.job - 1]).trim().toLowerCase() === want) return { jobs: jobs, row: i + 2, r: data[i], name: String(data[i][J.job - 1]).trim() };
+  }
+  return null;
+}
+
+function today_() {
+  return Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+}
+
+function money_(n) {
+  return '$' + (Math.round(Number(n) * 100) / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
+// ---------- mark paid: branded client payment receipt ----------
+
+// one receipt per unpaid invoice of the job. returns { made: ['LC8-R1001'], problems: [], already: '' }
+function markPaid_(name, method) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var out = { made: [], problems: [], already: '' };
+    var j = jobRow_(name);
+    if (!j) { out.problems.push('no job called ' + name); return out; }
+    var b = billing_()[j.name.toLowerCase()];
+    if (!b || !b.invoices.length) { out.problems.push('not invoiced yet'); return out; }
+    var unpaid = b.invoices.filter(function (inv) { return !inv.paid; });
+    if (!unpaid.length) { out.already = b.invoices[b.invoices.length - 1].receipt; return out; }
+    var assets = brandAssets_();
+    var client = String(j.r[J.client - 1] || '').trim() || unpaid[0].client;
+    var date = today_();
+    var made = [];
+    unpaid.forEach(function (inv) {
+      var n = nextNumber_('Receipt prefix', 'Next receipt number', 'LC8-R', 1001);
+      var spec = {
+        type: 'receipt', number: n.number, date: date, job: j.name,
+        client: { name: client, email: String(j.r[J.email - 1] || '').trim(), address: String(j.r[J.address - 1] || '').trim() },
+        items: [{ description: 'Payment for invoice ' + inv.number + ': ' + j.name, amount: inv.amount }],
+        paid_date: date, payment_method: method, invoice_ref: inv.number
+      };
+      var fileName = date + ' ' + j.name + ' - Receipt ' + n.number + '.pdf';
+      var blob = pdfBlob_(lc8DocPdf_(assets.jsPDF, assets, spec), fileName);
+      var folder = jobFolderFor_(j.jobs, j.row, j.name);
+      var file = folder.createFile(blob);
+      n.commit();
+      documentsTab_().appendRow([n.number, 'Receipt', date, j.name, client, inv.amount, inv.number, file.getUrl(), 'Paid' + (method ? ' by ' + method : '') + '. Made from Jobo']);
+      j.jobs.getRange(j.row, J.paid).setFormula('=HYPERLINK("' + file.getUrl() + '","' + n.number + ' ' + date + '")');
+      SpreadsheetApp.flush();
+      made.push({ number: n.number, invoice: inv.number, total: money_(inv.amount), url: file.getUrl(), folder: folder.getName(), blob: blob });
+    });
+    MailApp.sendEmail({
+      to: reportEmail_(),
+      subject: 'Paid: ' + j.name + ' ' + made.map(function (m) { return m.number; }).join(', '),
+      htmlBody: '<p>' + made.map(function (m) {
+        return '<b>' + escape_(m.number) + '</b> · receipt for ' + escape_(m.invoice) + ' · ' + escape_(m.total) + (method ? ' by ' + escape_(method) : '') + ' · <a href="' + m.url + '">PDF in Drive</a> (filed to ' + escape_(m.folder) + ')';
+      }).join('</p><p>') + '</p><p>Nothing was sent to the client.</p>',
+      attachments: made.map(function (m) { return m.blob; })
+    });
+    out.made = made.map(function (m) { return m.number; });
+    return out;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ---------- quotes from Jobo ----------
+
+// a quote's working title is kept in Notes until it becomes a job
+function quoteTitle_(notes) {
+  var t = String(notes || '').split('|')[0].trim();
+  return t.length && t.length <= 40 && !/made from|declin|lost/i.test(t) ? t : '';
+}
+
+// { client, title, price } -> branded quote in Lucky Catalog 8 > Quotes, logged with Job blank (not a job yet)
+function makeQuote_(q) {
+  var out = { made: [], problems: [] };
+  var client = String(q.client || '').trim(), title = String(q.title || '').trim(), price = Number(q.price) || 0;
+  if (!client) out.problems.push('no client name');
+  if (!title) out.problems.push('no description');
+  if (!(price > 0)) out.problems.push('no price');
+  if (out.problems.length) return out;
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var assets = brandAssets_();
+    var n = nextNumber_('Quote prefix', 'Next quote number', 'LC8-Q', 1001);
+    var date = today_();
+    var spec = { type: 'quote', number: n.number, date: date, job: title, client: { name: client }, items: [{ description: title, amount: price }] };
+    var fileName = date + ' ' + client + ' - Quote ' + n.number + '.pdf';
+    var blob = pdfBlob_(lc8DocPdf_(assets.jsPDF, assets, spec), fileName);
+    var biz = String(getSetting_('Business name') || 'Lucky Catalog 8');
+    var file = child_(child_(DriveApp.getRootFolder(), biz), 'Quotes').createFile(blob);
+    n.commit();
+    documentsTab_().appendRow([n.number, 'Quote', date, '', client, price, '', file.getUrl(), title]);
+    SpreadsheetApp.flush();
+    MailApp.sendEmail({
+      to: reportEmail_(), subject: 'Quote ready: ' + client + ' ' + n.number,
+      htmlBody: '<p><b>' + escape_(n.number) + '</b> · ' + escape_(client) + ' · ' + escape_(title) + ' · ' + escape_(money_(price)) + ' · <a href="' + file.getUrl() + '">PDF in Drive</a> (filed to Quotes)</p>' +
+        '<p>When it turns into a job, pick it under + New job on Jobo and the PDF moves into the job\'s folder. Nothing was sent to the client.</p>',
+      attachments: [blob]
+    });
+    out.made = [n.number];
+    return out;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ---------- overdue nudge ----------
+
+// a friendly reminder as a Gmail draft to the client (never sent), invoice PDF attached
+function overdueDraft_(number) {
+  var out = { made: [], problems: [] };
+  var inv = null;
+  var bills = billing_();
+  Object.keys(bills).forEach(function (k) {
+    bills[k].invoices.forEach(function (x) { if (x.number.toUpperCase() === number.toUpperCase()) inv = x; });
+  });
+  if (!inv) { out.problems.push('no invoice ' + number); return out; }
+  if (inv.paid) { out.problems.push('already paid'); return out; }
+  var j = jobRow_(inv.job);
+  var to = j ? String(j.r[J.email - 1] || '').trim() : '';
+  var client = (j && String(j.r[J.client - 1] || '').trim()) || inv.client || '';
+  var first = client.split(/\s+/)[0] || 'there';
+  var sent = asDate_(inv.date);
+  var when = sent ? Utilities.formatDate(sent, Session.getScriptTimeZone(), 'MMMM d') : '';
+  var owner = String(LC8_BIZ.owner || '').split(' ')[0] || '';
+  var body = 'Hi ' + first + ',\n\n' +
+    'Just a friendly reminder that invoice ' + inv.number + ' for ' + inv.job + ' (' + money_(inv.amount) + ')' + (when ? ', sent ' + when + ',' : '') + ' is still open. ' +
+    'I\'ve attached it again here. Let me know if you have any questions.\n\n' +
+    'Thanks,\n' + owner + '\n' + LC8_BIZ.business_name + ' · ' + LC8_BIZ.phone;
+  var files = [];
+  var id = idFromUrl_(inv.link);
+  if (id) { try { files.push(DriveApp.getFileById(id).getBlob()); } catch (err) {} }
+  var subject = 'Reminder: invoice ' + inv.number + ' for ' + inv.job;
+  try {
+    GmailApp.createDraft(to, subject, body, { attachments: files, name: LC8_BIZ.business_name });
+  } catch (err) {
+    if (to) throw err;
+    // no client email on the Jobs tab: the draft is addressed to you instead; change the To line before sending
+    GmailApp.createDraft(reportEmail_(), subject, body, { attachments: files, name: LC8_BIZ.business_name });
+  }
+  out.made = [inv.number];
+  if (!to) out.problems.push('no client email');
+  return out;
+}
+
+// ---------- materials logged on Jobo ----------
+
+// [{ id, job, amount, bill }] -> Receipts rows (no photo). ids already seen are skipped, so a retried sync never doubles.
+function addMaterials_(list) {
+  if (!list.length) return [];
+  var props = PropertiesService.getScriptProperties();
+  var seen = [];
+  try { seen = JSON.parse(props.getProperty('materialIds') || '[]'); } catch (err) {}
+  var got = [];
+  list.forEach(function (m) {
+    if (!m || !m.id) return;
+    got.push(m.id);
+    if (seen.indexOf(m.id) >= 0) return;
+    seen.push(m.id);
+    addReceipt_({ job: m.job, amount: m.amount, bill: m.bill ? 'Yes' : 'No', vendor: '', notes: 'Added on Jobo' });
+  });
+  props.setProperty('materialIds', JSON.stringify(seen.slice(-300)));
+  return got;
+}
+
+// ---------- private job file ----------
+
+// everything on one job in a branded PDF with the striped private mascot, saved in the job's folder and
+// emailed with the job's quote/invoice/receipt PDFs attached. returns the file name.
+function jobFileNow_(name) {
+  updateJobStats_();
+  var j = jobRow_(name);
+  if (!j) throw new Error('No job called ' + name);
+  var tz = Session.getScriptTimeZone();
+  var ymd = function (v) { var d = asDate_(v); return d ? Utilities.formatDate(d, tz, 'yyyy-MM-dd') : ''; };
+  var r = j.r;
+
+  var log = [];
+  var sheet = ss_().getSheetByName(TAB.log);
+  if (sheet.getLastRow() > 1) {
+    sheet.getRange(2, 1, sheet.getLastRow() - 1, 6).getValues().forEach(function (x) {
+      if (String(x[1]).trim() !== j.name || String(x[5]) === 'Shop') return;
+      log.push({ date: ymd(x[0]), task: String(x[2]), hours: (Number(x[4]) || 0) / 3600 });
+    });
+  }
+  var photos = 0;
+  var receipts = receiptRows_().filter(function (x) { return x.job === j.name; }).map(function (x) {
+    var photo = null;
+    if (x.fileId && photos < 15) {
+      try {
+        var blob = DriveApp.getFileById(x.fileId).getBlob();
+        var type = blob.getContentType();
+        var format = type === 'image/jpeg' ? 'JPEG' : type === 'image/png' ? 'PNG' : '';
+        if (format && blob.getBytes().length < 6e6) { photo = { data: Utilities.base64Encode(blob.getBytes()), format: format }; photos++; }
+      } catch (err) {}
+    }
+    return { date: ymd(x.date), vendor: x.vendor, amount: x.amount, add_to_invoice: x.bill, notes: x.notes, photo: photo };
+  });
+  var quotes = String(r[J.quote - 1] || '').toUpperCase().split(/[,\s]+/);
+  var docs = documentRows_().filter(function (d) { return d.number && (d.job === j.name || (d.type === 'quote' && quotes.indexOf(d.number.toUpperCase()) >= 0)); });
+  var documents = docs.map(function (d) {
+    return { number: d.number, type: d.type.charAt(0).toUpperCase() + d.type.slice(1), date: ymd(d.date), amount: d.amount, related: d.related, link: d.link };
+  });
+  var notes = [String(r[J.notes - 1] || '').replace(/^added on the Car Thing$/i, '')];
+  if (r[J.reopened - 1]) notes.push('Reopened ' + ymd(r[J.reopened - 1]) + ' (' + (Number(r[J.hoursBefore - 1]) || 0) + 'h before), extra work ' + (String(r[J.billExtra - 1]) === 'Yes' ? 'billed ' + money_(Number(r[J.extraPrice - 1]) || 0) : 'not billed') + '.');
+  var extra = String(r[J.billExtra - 1]) === 'Yes' ? Number(r[J.extraPrice - 1]) || 0 : 0;
+
+  var assets = brandAssets_(true);
+  var spec = {
+    job: j.name, client: String(r[J.client - 1] || ''), client_email: String(r[J.email - 1] || ''), client_address: String(r[J.address - 1] || ''),
+    price: (Number(r[J.price - 1]) || 0) + extra, status: String(r[J.status - 1] || ''), completed: ymd(r[J.completed - 1]),
+    notes: notes.filter(function (n) { return n; }).join(' '), day_rate: Number(getSetting_('Day rate')) || 600,
+    made: Utilities.formatDate(new Date(), tz, 'MMMM d, yyyy h:mm a'),
+    log: log, receipts: receipts, documents: documents
+  };
+  var fileName = today_() + ' ' + j.name + ' - Job File.pdf';
+  var blob = pdfBlob_(lc8JobFilePdf_(assets.jsPDF, assets, spec), fileName);
+  var folder = jobFolderFor_(j.jobs, j.row, j.name);
+  var file = folder.createFile(blob);
+
+  var attach = [blob], size = blob.getBytes().length;
+  documents.forEach(function (d) {
+    var id = idFromUrl_(d.link);
+    if (!id) return;
+    try {
+      var b = DriveApp.getFileById(id).getBlob();
+      if (size + b.getBytes().length < 20e6) { attach.push(b); size += b.getBytes().length; }
+    } catch (err) {}
+  });
+  MailApp.sendEmail({
+    to: reportEmail_(), subject: 'Job file: ' + j.name + ' (private)',
+    htmlBody: '<p>The private job file for <b>' + escape_(j.name) + '</b> is attached, with its ' + (attach.length - 1) + ' document PDF(s). ' +
+      '<a href="' + file.getUrl() + '">Saved in the job folder</a>.</p><p>Private: hours and rates. Don\'t forward to the client.</p>',
+    attachments: attach
+  });
+  return fileName;
 }
 
 // ---------- helpers ----------
