@@ -1,5 +1,10 @@
 # Jobo
 
+## 0.10.2
+
+- If an Office job (mark paid, invoice, quote) takes longer than the connection waits, Jobo says it is still working and checks the sheet again a minute later, instead of showing an error. It never sends the same job twice.
+- Sheet script: paying a quote's deposit answers faster (the receipt form's job list updates a minute later).
+
 ## 0.10.1
 
 - Office > Mark paid also lists quotes waiting on their deposit (marked QUOTE). Pick one and how they paid: the quote becomes the job (folder, client, price, quote link) and the deposit receipt is made, all in one go. Quotes with no deposit still start with + New job.

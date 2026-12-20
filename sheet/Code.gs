@@ -1068,7 +1068,8 @@ function payQuoteDeposit_(number, method) {
       linkQuotes_([{ job: name, quote: d.number }]);
       SpreadsheetApp.flush();
       updateJobStats_();
-      refreshJobChoices_();
+      // the receipt form's job list is slow to update: do it a minute later so Jobo gets its answer
+      soon_('refreshJobChoices');
     } finally {
       lock.releaseLock();
     }
@@ -1415,6 +1416,12 @@ function ensureForm_() {
   }
   refreshJobChoices_();
   return form;
+}
+
+// one-off trigger (soon_): brings the receipt form's job list up to date
+function refreshJobChoices() {
+  removeTrigger_('refreshJobChoices');
+  refreshJobChoices_();
 }
 
 function refreshJobChoices_() {
