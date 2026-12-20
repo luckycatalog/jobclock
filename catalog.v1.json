@@ -1,7 +1,7 @@
 {
   "$schema": "https://apps.bridgething.com/schemas/catalog/v1.json",
   "schema": "catalog.v1",
-  "updated_at": "2026-12-20T01:16:31.536Z",
+  "updated_at": "2026-12-20T03:10:57.028Z",
   "repo": {
     "name": "Layson Studio",
     "description": "Shop tools by Layson Studio.",
@@ -22,6 +22,20 @@
       "homepage": "https://github.com/luckycatalog/jobclock",
       "source": "https://github.com/luckycatalog/jobclock",
       "versions": [
+        {
+          "version": "0.7.0",
+          "released_at": "2026-12-20T03:10:56.825Z",
+          "download": {
+            "url": "https://luckycatalog.github.io/jobclock/r/01a28a63-ea9b-7aa1-8901-ad219c4153c6/0.7.0.zip",
+            "size": 111803,
+            "sha256": "ee2cfc8939b706961d9e91375f5487ef5685554e651c9e80160b6f7435e35693"
+          },
+          "permissions": [
+            "net.fetch"
+          ],
+          "min_libbridgething_version": "0.17.1",
+          "changelog": "- + New job asks \"From a quote?\" when the sheet has open quotes (quotes in the Documents tab not yet tied to a job). Pick one and the keyboard starts with the quote's name (change it if you like) and the price dial starts at the quote's price. Pick No quote to type a name as before.\n- Rename job in a job's task list. Hours, receipts, documents and the job's Drive folder follow the new name, including time still waiting to send.\n- Long job names are never cut off: they shrink and wrap onto two lines in the lists and titles.\n- Needs the matching sheet script (Drive folder and Quote columns, folders made automatically)."
+        },
         {
           "version": "0.6.5",
           "released_at": "2026-12-20T01:16:31.443Z",
