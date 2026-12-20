@@ -82,6 +82,10 @@ var SETTINGS_DEFAULTS = [
   ['Address line 2', ''],
   ['Email', ''],
   ['Phone', ''],
+  ['Zelle', ''],
+  ['Venmo', ''],
+  ['Venmo fee %', 1.9],
+  ['Venmo fee fixed', 0.10],
   ['Payment instructions', ''],
   ['Payment terms', 'Due on receipt'],
   ['Invoice prefix', 'LC8-'],
@@ -636,6 +640,7 @@ function onEdit(e) {
 
 function hourly() {
   removeTrigger_('mondayInvoices');
+  try { ensureSettings_(); } catch (err) { console.error('settings: ' + err); }
   updateJobStats_();
   refreshJobChoices_();
   ensureJobFolders_();
@@ -1457,7 +1462,7 @@ function makeInvoice_(jobs, row, r, extra, assets) {
     client: { name: client, email: String(r[J.email - 1] || '').trim(), address: String(r[J.address - 1] || '').trim() },
     items: items,
     payment_terms: String(settings['Payment terms'] || ''),
-    payment_instructions: String(settings['Payment instructions'] || '')
+    payment_instructions: payInstructions_(settings, items.reduce(function (a, it) { return a + (Number(it.amount) || 0); }, 0))
   };
   var bytes = lc8DocPdf_(assets.jsPDF, { regular: assets.regular, bold: assets.bold, mascot: assets.mascot, photos: photos }, spec);
   var total = items.reduce(function (a, it) { return a + (Number(it.amount) || 0); }, 0);
@@ -1789,6 +1794,36 @@ function money_(n) {
   return '$' + (Math.round(Number(n) * 100) / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
+// ---------- how to pay: Zelle at the invoice total, Venmo grossed up for its fee ----------
+
+function venmoFee_(settings) {
+  var num = function (v, d) { return v === '' || v === undefined || v === null || isNaN(Number(v)) ? d : Number(v); };
+  var pct = num(settings['Venmo fee %'], 1.9), fixed = num(settings['Venmo fee fixed'], 0.10);
+  return { pct: pct, fixed: fixed, label: pct + '% + ' + money_(fixed) };
+}
+
+// the Venmo price that leaves the invoice total after Venmo takes pct% + fixed (rounded up to the cent)
+function venmoTotal_(total, settings) {
+  var v = venmoFee_(settings);
+  return Math.ceil(((Number(total) + v.fixed) / (1 - v.pct / 100)) * 100 - 1e-6) / 100;
+}
+
+function payInstructions_(settings, total) {
+  var lines = [];
+  var zelle = String(settings['Zelle'] || '').trim(), venmo = String(settings['Venmo'] || '').trim();
+  if (zelle) lines.push('Zelle to ' + zelle + (total > 0 ? ': ' + money_(total) : ''));
+  if (venmo) lines.push('Venmo to ' + venmo + (total > 0 ? ': ' + money_(venmoTotal_(total, settings)) + ' (includes Venmo\'s ' + venmoFee_(settings).label + ' fee)' : ''));
+  var extra = String(settings['Payment instructions'] || '').trim();
+  if (extra) lines.push(extra);
+  return lines.join('\n');
+}
+
+// add Settings rows that newer versions use, without touching what's there
+function ensureSettings_() {
+  var have = settingsMap_();
+  SETTINGS_DEFAULTS.forEach(function (d) { if (!(d[0] in have)) setSetting_(d[0], d[1]); });
+}
+
 // ---------- mark paid: branded client payment receipt ----------
 
 // one receipt per unpaid invoice of the job. returns { made: ['LC8-R1001'], problems: [], already: '' }
@@ -1807,12 +1842,20 @@ function markPaid_(name, method) {
     var client = String(j.r[J.client - 1] || '').trim() || unpaid[0].client;
     var date = today_();
     var made = [];
+    var settings = settingsMap_();
     unpaid.forEach(function (inv) {
       var n = nextNumber_('Receipt prefix', 'Next receipt number', 'LC8-R', 1001);
+      var items = [{ description: 'Payment for invoice ' + inv.number + ': ' + j.name, amount: inv.amount }];
+      // Venmo payers cover Venmo's business fee, Zelle and the rest pay the invoice total
+      if (/venmo/i.test(method || '') && inv.amount > 0) {
+        var v = venmoFee_(settings);
+        items.push({ description: 'Venmo fee (' + v.label + ')', amount: Math.round((venmoTotal_(inv.amount, settings) - inv.amount) * 100) / 100 });
+      }
+      var paidTotal = Math.round(items.reduce(function (a, it) { return a + it.amount; }, 0) * 100) / 100;
       var spec = {
         type: 'receipt', number: n.number, date: date, job: j.name,
         client: { name: client, email: String(j.r[J.email - 1] || '').trim(), address: String(j.r[J.address - 1] || '').trim() },
-        items: [{ description: 'Payment for invoice ' + inv.number + ': ' + j.name, amount: inv.amount }],
+        items: items,
         paid_date: date, payment_method: method, invoice_ref: inv.number
       };
       var fileName = date + ' ' + j.name + ' - Receipt ' + n.number + '.pdf';
@@ -1820,10 +1863,10 @@ function markPaid_(name, method) {
       var folder = jobFolderFor_(j.jobs, j.row, j.name);
       var file = folder.createFile(blob);
       n.commit();
-      documentsTab_().appendRow([n.number, 'Receipt', date, j.name, client, inv.amount, inv.number, file.getUrl(), 'Paid' + (method ? ' by ' + method : '') + '. Made from Jobo']);
+      documentsTab_().appendRow([n.number, 'Receipt', date, j.name, client, paidTotal, inv.number, file.getUrl(), 'Paid' + (method ? ' by ' + method : '') + '. Made from Jobo']);
       j.jobs.getRange(j.row, J.paid).setFormula('=HYPERLINK("' + file.getUrl() + '","' + n.number + ' ' + date + '")');
       SpreadsheetApp.flush();
-      made.push({ number: n.number, invoice: inv.number, total: money_(inv.amount), url: file.getUrl(), folder: folder.getName(), blob: blob });
+      made.push({ number: n.number, invoice: inv.number, total: money_(paidTotal), url: file.getUrl(), folder: folder.getName(), blob: blob });
     });
     MailApp.sendEmail({
       to: reportEmail_(),
@@ -1914,6 +1957,7 @@ function reminderDraft_(inv, to, client) {
   var body = 'Hi ' + first + ',\n\n' +
     'Just a friendly reminder that invoice ' + inv.number + ' for ' + inv.job + ' (' + money_(inv.amount) + ')' + (when ? ', sent ' + when + ',' : '') + ' is still open. ' +
     'I\'ve attached it again here. Let me know if you have any questions.\n\n' +
+    (function (p) { return p ? 'How to pay:\n' + p + '\n\n' : ''; })(payInstructions_(settingsMap_(), inv.amount)) +
     'Thanks,\n' + owner + '\n' + LC8_BIZ.business_name + ' · ' + LC8_BIZ.phone;
   var files = [];
   var id = idFromUrl_(inv.link);
@@ -2082,7 +2126,7 @@ function makeExtraInvoice_(name, line, amount, notes, col, kind) {
       type: 'invoice', number: n.number, date: date, job: j.name,
       client: { name: client, email: String(j.r[J.email - 1] || '').trim(), address: String(j.r[J.address - 1] || '').trim() },
       items: [{ description: line, amount: amount }],
-      payment_terms: String(settings['Payment terms'] || ''), payment_instructions: String(settings['Payment instructions'] || '')
+      payment_terms: String(settings['Payment terms'] || ''), payment_instructions: payInstructions_(settings, amount)
     };
     var fileName = date + ' ' + j.name + ' - Invoice ' + n.number + ' (' + kind + ').pdf';
     var blob = pdfBlob_(lc8DocPdf_(assets.jsPDF, assets, spec), fileName);
