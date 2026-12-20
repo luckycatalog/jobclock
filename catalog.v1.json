@@ -1,7 +1,7 @@
 {
   "$schema": "https://apps.bridgething.com/schemas/catalog/v1.json",
   "schema": "catalog.v1",
-  "updated_at": "2026-12-20T21:09:39.082Z",
+  "updated_at": "2026-12-20T21:22:18.681Z",
   "repo": {
     "name": "Layson Studio",
     "description": "Shop tools by Layson Studio.",
@@ -22,6 +22,20 @@
       "homepage": "https://github.com/luckycatalog/jobclock",
       "source": "https://github.com/luckycatalog/jobclock",
       "versions": [
+        {
+          "version": "0.10.2",
+          "released_at": "2026-12-20T21:22:18.664Z",
+          "download": {
+            "url": "https://luckycatalog.github.io/jobclock/r/01a28a63-ea9b-7aa1-8901-ad219c4153c6/0.10.2.zip",
+            "size": 115378,
+            "sha256": "e514357d789f02e730cbc3c1f2801c449d988ed6e262244823fb11fbf7e5b6cc"
+          },
+          "permissions": [
+            "net.fetch"
+          ],
+          "min_libbridgething_version": "0.17.1",
+          "changelog": "- If an Office job (mark paid, invoice, quote) takes longer than the connection waits, Jobo says it is still working and checks the sheet again a minute later, instead of showing an error. It never sends the same job twice.\n- Sheet script: paying a quote's deposit answers faster (the receipt form's job list updates a minute later)."
+        },
         {
           "version": "0.10.1",
           "released_at": "2026-12-20T21:09:39.057Z",
