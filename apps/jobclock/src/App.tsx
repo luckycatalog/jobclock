@@ -446,6 +446,7 @@ export default function App() {
   ref.current = { screen, rows, row, safeIndex, taskMenu, taskIndex, session, pending, queue, newJobs, deleteJobs, doneJobs, allJobs, draft, confirm, confirmIndex, prices, reopenJobs, studioIn, studioQueue, priceEdit, archived, archiveIndex, officeIndex, jobs, pickPurpose, pickList, openQuotes, quoteIndex, jobQuotes, renames, draftFor, materials, closeJobs, materialAmount, trips, clients };
   const syncing = useRef(false);
   const officeRun = useRef<OfficeRequest | null>(null);
+  const syncRef = useRef<(() => Promise<void>) | null>(null);
   const wheelAt = useRef({ at: 0, streak: 0 });
   const loaded = useRef(false);
 
@@ -617,12 +618,24 @@ export default function App() {
       setStatus(`synced ${wallNow().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`);
       setStatusOk(true);
     } catch (err) {
-      setStatus(err instanceof Error ? err.message : 'sync failed');
-      setStatusOk(false);
+      const run = officeRun.current;
+      if (run) {
+        // the sheet usually finishes a slow run anyway: never send it twice, just look again soon
+        officeRun.current = null;
+        setStatus('still working on the sheet');
+        setStatusOk(true);
+        setCheer({ text: 'STILL WORKING. CHECK EMAIL SOON', until: mono() + 6000 });
+        setTimeout(() => void syncRef.current?.(), 60_000);
+      } else {
+        setStatus(err instanceof Error ? err.message : 'sync failed');
+        setStatusOk(false);
+      }
     } finally {
       syncing.current = false;
     }
   }, [persistList, savePrices, saveQueue, saveReopens, saveStudioQueue, saveJobQuotes, saveRenames, saveMaterials, saveTrips]);
+
+  syncRef.current = sync;
 
   const enqueue = useCallback(
     (entry: Entry | null) => {
