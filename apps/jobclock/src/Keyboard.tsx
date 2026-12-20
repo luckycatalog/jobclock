@@ -16,7 +16,9 @@ export default function Keyboard({
   onSave,
   onCancel,
   error,
+  placeholder = 'NEW JOB NAME',
 }: {
+  placeholder?: string;
   value: string;
   onChange: (update: (v: string) => string) => void;
   onSave: () => void;
@@ -56,7 +58,7 @@ export default function Keyboard({
       <div className="mt-3 flex h-[58px] items-center rounded-lg border-2 border-hazard px-4 text-[28px] font-semibold">
         <span className="truncate">{value}</span>
         <span className="ml-0.5 inline-block h-[30px] w-[3px] animate-pulse bg-hazard" />
-        {!value && <span className="ml-2 text-[20px] font-normal text-dim">NEW JOB NAME</span>}
+        {!value && <span className="ml-2 text-[20px] font-normal text-dim">{placeholder}</span>}
       </div>
       <p className="h-[24px] pt-1 text-[16px] uppercase text-warn">{error}</p>
       <div className="mt-1 flex flex-col gap-[6px]">

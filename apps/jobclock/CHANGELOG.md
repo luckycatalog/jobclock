@@ -1,5 +1,51 @@
 # Jobo
 
+## 0.9.1
+
+- Office > Mark paid now lists active jobs too, so a deposit (or change order) can be marked paid before the job is done. The deposit receipt says "Deposit paid" instead of "Paid in full".
+- Needs the matching sheet script.
+
+## 0.9.0
+
+- Office > Change order: pick any job, type what changed, dial the price. The sheet makes a separate branded invoice for just that part, logs it and emails it to you. The job's $/hr and job file count it.
+- Office > Deposit: pick a job with a price, then 25%, 33% or 50%. The sheet makes the deposit invoice now, and the job's final invoice subtracts it ("Less deposit LC8-…").
+- Log miles in every job's task list and in Shop: dial the miles. Trips go on the new Mileage tab and into the job file.
+- Job file: price, materials and profit, hours, $/hr after materials, effective day rate, vs your day rate, $/hr before materials and miles, plus a mileage list.
+- In the sheet script: quote follow-up drafts after 7 days with no answer, overdue reminder drafts made on their own, and an email to you for every draft so none sit unnoticed. A monthly summary (income, invoiced, materials, miles and mileage deduction) arrives on the 1st and fills the Months tab.
+- Needs the matching sheet script.
+
+## 0.8.1
+
+- Close a job now saves a final job file in the job's folder (and emails it to you) about a minute after closing, so a closed job's numbers are always on hand. Jobs closed earlier get theirs on the next hourly run. Closing from the sheet's Status column does the same.
+- Needs the matching sheet script.
+
+## 0.8.0
+
+- Office > Mark paid: pick a job with an unpaid invoice, then how they paid (Zelle, Venmo, Wire, Cash, Check, Card). The sheet makes a branded payment receipt (LC8-R…), files it in the job folder, logs it and emails it to you.
+- Office > New quote: type the client, what it's for, and dial the price. The sheet makes a branded quote (LC8-Q…), files it in Quotes, logs it and emails it to you. It then shows up under + New job's "From a quote?".
+- Office > Job file (was Job summary): a branded private PDF with the striped yellow mascot: price, hours, $/hr vs your day rate, documents, receipts and the time log, saved in the job folder and emailed with the job's quote, invoice and receipt PDFs.
+- Office > Overdue: unpaid invoices past 14 days (the Office row shows how many). Pick one and a friendly reminder lands in your Gmail drafts, addressed to the client with the invoice attached. Nothing is sent.
+- Office > Close a job: for done jobs that are finished and paid. It leaves Jobo, even the Archive, and its Drive folder moves to Jobs > Closed. The sheet keeps everything; set Status back to Done to bring it back.
+- Add material in a job's task list: dial the cost, then In the price or Add to invoice. It goes on the Receipts tab like a receipt with no photo.
+- Needs the matching sheet script (Code.gs and BrandedPdf.gs).
+
+## 0.7.2
+
+- Office > Invoice a job is instant again: the sheet script makes the branded invoice PDF right away (same layout as the ones Claude makes), files it in the job's folder, logs it on the Documents tab and emails it to you. Jobo says LC8-1001 EMAILED! When the job has no client name or price, Jobo says so and nothing is numbered.
+- Needs the matching sheet script (Code.gs and BrandedPdf.gs).
+
+## 0.7.1
+
+- Office > Invoice a job now asks for a branded invoice: the sheet marks the job "Requested" and Claude makes the branded PDF within the hour, files it in the job folder, logs it on the Documents tab and emails it to you. Jobo says INVOICE REQUESTED! If the job already has an invoice, its PDF link is emailed again.
+- Invoice a job shows just the price and Job summary just the hours.
+
+## 0.7.0
+
+- + New job asks "From a quote?" when the sheet has open quotes (quotes in the Documents tab not yet tied to a job). Pick one and the keyboard starts with the quote's name (change it if you like) and the price dial starts at the quote's price. Pick No quote to type a name as before.
+- Rename job in a job's task list. Hours, receipts, documents and the job's Drive folder follow the new name, including time still waiting to send.
+- Long job names are never cut off: they shrink and wrap onto two lines in the lists and titles.
+- Needs the matching sheet script (Drive folder and Quote columns, folders made automatically).
+
 ## 0.6.5
 
 - The timer keeps counting up for the whole sitting. It still sends time to the sheet every hour behind the scenes, but the clock on screen no longer starts over.
