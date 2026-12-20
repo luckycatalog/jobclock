@@ -275,7 +275,7 @@ function lc8DocPdf_(jsPDF, assets, spec, biz) {
   }
   if (kind === 'quote' && spec.scope_notes) sections.push(['SCOPE', spec.scope_notes]);
   if (kind === 'receipt') {
-    var paid = 'Paid in full';
+    var paid = spec.paid_label || 'Paid in full';
     if (spec.paid_date) paid += ' on ' + niceDate(spec.paid_date);
     if (spec.payment_method) paid += ' by ' + spec.payment_method;
     sections.push(['PAYMENT', paid + '.']);
