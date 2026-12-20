@@ -112,9 +112,22 @@ interface SheetReply {
   ran?: OfficeRun;
   invoices?: number;
   requested?: number;
-  pending?: number;
+  made?: string[];
+  problems?: string[];
+  invoiceError?: string;
   already?: string;
   quotes?: Quote[];
+}
+
+// what the mascot says after Office > Invoice a job
+function invoiceCheer(reply: SheetReply): string {
+  if (reply.made?.length) return `${reply.made[reply.made.length - 1]} EMAILED!`;
+  const problem = reply.problems?.[0] ?? '';
+  if (/client/i.test(problem)) return 'NEEDS CLIENT NAME';
+  if (/price/i.test(problem)) return 'NEEDS A PRICE';
+  if (reply.invoiceError) return 'ERROR, RETRYING';
+  if (reply.already) return `RESENT ${reply.already}`;
+  return 'NOTHING TO INVOICE';
 }
 
 interface MenuItem {
@@ -349,11 +362,7 @@ export default function App() {
             ? 'CHECK YOUR EMAIL!'
             : run.run === 'job'
               ? 'SUMMARY SENT!'
-              : reply.requested || reply.pending
-                ? 'INVOICE REQUESTED!'
-                : reply.already
-                  ? `RESENT ${reply.already}`
-                  : 'NOTHING TO INVOICE';
+              : invoiceCheer(reply);
         setCheer({ text, until: mono() + 5000 });
       }
       if (reply.jobs) {
@@ -648,7 +657,7 @@ export default function App() {
   const request = useCallback(
     (req: OfficeRequest) => {
       officeRun.current = req;
-      say(req.run === 'report' ? 'MAKING YOUR PDF...' : req.run === 'job' ? 'MAKING SUMMARY...' : 'ASKING FOR INVOICE...', 8000);
+      say(req.run === 'report' ? 'MAKING YOUR PDF...' : req.run === 'job' ? 'MAKING SUMMARY...' : 'MAKING INVOICE...', 8000);
       setConfirm(null);
       setScreen('jobs');
       void sync();
