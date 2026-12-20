@@ -1,7 +1,7 @@
 {
   "$schema": "https://apps.bridgething.com/schemas/catalog/v1.json",
   "schema": "catalog.v1",
-  "updated_at": "2026-12-20T17:01:20.638Z",
+  "updated_at": "2026-12-20T17:15:06.487Z",
   "repo": {
     "name": "Layson Studio",
     "description": "Shop tools by Layson Studio.",
@@ -22,6 +22,20 @@
       "homepage": "https://github.com/luckycatalog/jobclock",
       "source": "https://github.com/luckycatalog/jobclock",
       "versions": [
+        {
+          "version": "0.9.2",
+          "released_at": "2026-12-20T17:15:06.462Z",
+          "download": {
+            "url": "https://luckycatalog.github.io/jobclock/r/01a28a63-ea9b-7aa1-8901-ad219c4153c6/0.9.2.zip",
+            "size": 114328,
+            "sha256": "3a62afd792f34fcf797c471b8d01f19396fdc23dde064fb5318ffe97948e313d"
+          },
+          "permissions": [
+            "net.fetch"
+          ],
+          "min_libbridgething_version": "0.17.1",
+          "changelog": "- Add material now asks what you bought (on-screen keyboard), then \"Got a receipt?\": Will send it or No receipt. Every material has date, job, amount and what it was for your taxes.\n- Will send it: send the photo or PDF later by the Siri Receipt shortcut or by email (same job and amount) and it fills in that same row, no double count. No receipt: the row says so and the log is the record.\n- The sheet script also takes forwarded receipt emails at your +receipts address, and the Receipts tab has new What was bought and Receipt columns (Photo, PDF, Email, No receipt, Pending).\n- Needs the matching sheet script."
+        },
         {
           "version": "0.9.1",
           "released_at": "2026-12-20T17:01:20.622Z",
