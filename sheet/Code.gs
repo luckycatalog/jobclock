@@ -2507,8 +2507,8 @@ function detailsNote_(client, quote, when) {
   var say = {
     signed: ['One more step: add your billing details', need + ' Already sent them? You\'re all set.'],
     approve: ['After you approve: add your billing details', 'Once you sign, you\'ll see a link to add your contact and billing details, so the invoice and receipts reach you. It\'s in your signed copy email too.'],
-    go: ['Ready to go ahead? Add your billing details', need],
-    'go pay': ['Ready to go ahead? Add your billing details', need + ' Then pay below.']
+    go: ['Add your details', need],
+    'go pay': ['Add your details', need + ' Then pay below.']
   }[when];
   var title = say[0], line = say[1], link = when !== 'approve';
   return {
