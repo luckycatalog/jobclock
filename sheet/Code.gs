@@ -2514,7 +2514,7 @@ function detailsNote_(client, quote, when) {
   return {
     text: '*** ' + title.toUpperCase() + ' ***\n' + line + (link ? '\n' + url : '') + '\n\n',
     html: '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:4px 0 20px"><tr><td style="border:2px solid #111;padding:16px 18px;color:#111">' +
-      '<div style="font-size:18px;font-weight:bold;margin-bottom:6px">' + escape_(title) + '</div><div>' + escape_(line) + '</div>' +
+      '<div style="font-weight:bold">' + escape_(title) + '</div><div>' + escape_(line) + '</div>' +
       (link ? '<div style="margin-top:14px"><a href="' + escape_(url) + '" style="display:inline-block;background:#111;color:#fff;font-weight:bold;text-decoration:none;padding:12px 18px">Add your details</a></div>' : '') +
       '</td></tr></table>'
   };
