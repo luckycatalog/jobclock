@@ -2035,7 +2035,7 @@ var ASSET_SHA256 = {
   'DejaVuSans.ttf': 'ae7b7855e115a5966d8b1b3f80f254ccc117ec86f9965e202ee2940453837280',
   'DejaVuSans-Bold.ttf': '5c1247acef7f2b8522a31742c76d6adcb5569bacc0be7ceaa4dc39dd252ce895',
   'mascot.png': '95899340a7f7e2179cf7af3016ac6122bf891f6720e51387d46eb82216a41aec',
-  'mascot-private.png': '04cc6625909ded6bb6356699eb442ca0773621f3bdd469793b2a525259dc39d7',
+  'mascot-striped.png': '5d5e54ba1c975b1e235841d860fab9238cdb4161308d989215f6626be6984543',
   'qrcode.js': '79ec86f82856005b1c887905cfccfcfbec3821ca61c7fd5a952faa5f778f791c'
 };
 
@@ -2057,7 +2057,7 @@ function brandAssets_(withPrivate) {
     regular: Utilities.base64Encode(fetchAsset_('DejaVuSans.ttf')),
     bold: Utilities.base64Encode(fetchAsset_('DejaVuSans-Bold.ttf')),
     mascot: Utilities.base64Encode(fetchAsset_('mascot.png')),
-    privateMascot: withPrivate ? Utilities.base64Encode(fetchAsset_('mascot-private.png')) : ''
+    privateMascot: withPrivate ? Utilities.base64Encode(fetchAsset_('mascot-striped.png')) : ''
   };
 }
 

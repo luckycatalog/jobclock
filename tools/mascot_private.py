@@ -1,8 +1,9 @@
 """Makes sheet/assets/mascot-private.png: the mascot with yellow construction stripes inside the star,
-used on the private job file so it reads as "private records" at a glance.
+first used on the private job file so it reads as "private records" at a glance.
 
 usage: python3 tools/mascot_private.py sheet/assets/mascot.png sheet/assets/mascot-private.png 72 15
-  (stripe period in px, gap-closing radius in px). Then update its hash in sheet/Code.gs ASSET_SHA256.
+  (stripe period in px, gap-closing radius in px). The job file now uses the cleaned-up
+  sheet/assets/mascot-striped.png instead.
 """
 from PIL import Image, ImageDraw
 import numpy as np, sys
