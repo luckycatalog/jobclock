@@ -2866,6 +2866,8 @@ function venmoHandle_(v) {
   return m ? m[1] : '';
 }
 
+// Zelle has no link worth using: its own goes through a web page and a bank search first (Brent, Dec 28 2026),
+// so the pay page only copies these
 function zelleAddress_(v) {
   var m = /[^\s()<>,;]+@[^\s()<>,;]+\.[a-z]{2,}/i.exec(v) || /\+?1?[\s.(-]*\d{3}[\s.)-]*\d{3}[\s.-]*\d{4}/.exec(v);
   return m ? m[0].trim() : String(v).trim();
@@ -2874,15 +2876,6 @@ function zelleAddress_(v) {
 // Venmo opens with who, how much and what for filled in
 function venmoLink_(handle, amount, note) {
   return 'https://venmo.com/' + encodeURIComponent(venmoHandle_(handle)) + '?txn=pay&amount=' + Number(amount).toFixed(2) + '&note=' + encodeURIComponent(note);
-}
-
-// the link inside Zelle's own QR codes: pick a bank and its app opens with the recipient filled in. it can't carry an amount
-function zelleLink_(to) {
-  to = zelleAddress_(to);
-  var token = to.indexOf('@') > 0 ? to : to.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
-  var data = JSON.stringify({ name: LC8_BIZ.owner.toUpperCase(), action: 'payment', token: token });
-  while (data.length % 3) data += ' '; // no = at the end of the link
-  return 'https://enroll.zellepay.com/qr-codes?data=' + encodeURIComponent(Utilities.base64Encode(data));
 }
 
 // what a number is for and what's owed on it: { label, job, amount, paid }, or null when there's nothing to pay
@@ -2915,7 +2908,7 @@ function payGet_(b) {
     if (p.paid) return out;
     var settings = settingsMap_();
     var zelle = String(settings['Zelle'] || '').trim(), venmo = String(settings['Venmo'] || '').trim();
-    if (zelle) out.zelle = { to: zelleAddress_(zelle), name: LC8_BIZ.owner, amount: p.amount, url: zelleLink_(zelle) };
+    if (zelle) out.zelle = { to: zelleAddress_(zelle), name: LC8_BIZ.owner, amount: p.amount };
     if (venmo) {
       var total = venmoTotal_(p.amount, settings);
       out.venmo = { to: '@' + venmoHandle_(venmo), amount: total, fee: venmoFee_(settings).label, url: venmoLink_(venmo, total, p.label) };
@@ -2934,7 +2927,7 @@ function payNote_(number, amount) {
   try { if (amount > 0) url = payUrl_(number); } catch (err) { console.error('pay link: ' + err); }
   if (!plain) return null;
   if (!url) return { text: 'How to pay:\n' + plain + '\n\n', html: '' };
-  var line = 'Venmo opens filled in. Zelle opens your bank\'s app with my details in, and you add the amount.';
+  var line = 'Venmo opens filled in. For Zelle, tap to copy my details and paste them in your bank\'s app.';
   return {
     text: 'Pay here: ' + url + '\n' + line + '\n\nOr pay by hand:\n' + plain + '\n\n',
     html: '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:4px 0 20px"><tr><td style="border:2px solid #111;padding:16px 18px;color:#111">' +
@@ -2949,7 +2942,7 @@ function payQr_(number, amount) {
   try {
     var url = amount > 0 ? payUrl_(number) : '';
     return url ? { modules: qrModules_(url), title: 'SCAN TO PAY', link: url,
-      text: 'Point your phone\'s camera here, or click this if you\'re on a screen. Venmo opens filled in. Zelle opens your bank\'s app with our details in, and you add the amount.' } : null;
+      text: 'Point your phone\'s camera here, or click this if you\'re on a screen. Venmo opens filled in. For Zelle, tap to copy the details and paste them in your bank\'s app.' } : null;
   } catch (err) {
     console.log('no pay QR on ' + number + ': ' + err);
     return null;
