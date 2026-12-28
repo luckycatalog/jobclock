@@ -1240,6 +1240,26 @@ function clientFor_(name) {
   try { return clientRows_().filter(function (c) { return c.name.toLowerCase() === key; })[0] || null; } catch (err) { return null; }
 }
 
+// who a document is for. The Jobs tab has no phone column, so the phone comes from Clients, which also fills in
+// an email or address the job doesn't have yet
+function clientBlock_(name, email, address) {
+  var own = { name: String(name || '').trim(), email: String(email || '').trim(), address: String(address || '').trim() };
+  var c = clientFor_(own.name);
+  if (!c && own.email) {
+    // the client may be on Clients under another name (their business, say) with the same email
+    try { c = clientRows_().filter(function (x) { return x.email.toLowerCase() === own.email.toLowerCase(); })[0]; } catch (err) { console.log('client phone: ' + err); }
+  }
+  c = c || {};
+  return { name: own.name, email: own.email || c.email || '', address: own.address || c.address || '', phone: nicePhone_(c.phone) };
+}
+
+// 6195550123 -> 619-555-0123, like the shop's own number; anything that isn't a plain US number stays as typed
+function nicePhone_(v) {
+  var t = String(v || '').trim();
+  var m = /^[+()\d\s.\-]+$/.test(t) && t.replace(/\D/g, '').match(/^1?(\d{3})(\d{3})(\d{4})$/);
+  return m ? m[1] + '-' + m[2] + '-' + m[3] : t;
+}
+
 // a public form clients fill in themselves; answers land on the Clients tab (not on the receipts sheet)
 var CF = { name: 'Your name or business', email: 'Email', phone: 'Phone', address: 'Address (for invoices and delivery)', notes: 'Anything else?' };
 function ensureClientForm_() {
@@ -2402,7 +2422,7 @@ function makeInvoice_(jobs, row, r, extra, assets) {
 
   var spec = {
     type: 'invoice', number: number, date: date, job: title,
-    client: { name: client, email: String(r[J.email - 1] || '').trim(), address: String(r[J.address - 1] || '').trim() },
+    client: clientBlock_(client, r[J.email - 1], r[J.address - 1]),
     items: items,
     payment_terms: String(settings['Payment terms'] || ''),
     payment_instructions: payInstructions_(settings, items.reduce(function (a, it) { return a + (Number(it.amount) || 0); }, 0)),
@@ -2572,7 +2592,7 @@ function pdfBlob_(bytes, name) {
 function testBrandedInvoice() {
   var a = brandAssets_();
   var bytes = lc8DocPdf_(a.jsPDF, a, { type: 'invoice', number: 'LC8-SAMPLE', date: Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd'),
-    job: 'Sample job', client: { name: 'Sample client', email: 'client@example.com', address: '1 Example St, Brooklyn, NY' }, items: [{ description: 'Sample job', amount: 1200 }],
+    job: 'Sample job', client: { name: 'Sample client', email: 'client@example.com', address: '1 Example St, Brooklyn, NY', phone: '212-555-0123' }, items: [{ description: 'Sample job', amount: 1200 }],
     payment_terms: String(getSetting_('Payment terms') || '') });
   var blob = Utilities.newBlob(Array.prototype.slice.call(bytes).map(function (b) { return b > 127 ? b - 256 : b; }), 'application/pdf', 'Sample invoice.pdf');
   MailApp.sendEmail({ to: reportEmail_(), subject: 'Sample branded invoice (test)', body: 'Test PDF from the sheet script. Nothing was logged.', attachments: [blob] });
@@ -2584,7 +2604,7 @@ function testNewDocs() {
   GmailApp.getDrafts();
   var a = brandAssets_(true);
   var date = today_();
-  var client = { name: 'Sample client', email: 'client@example.com', address: '1 Example St, Brooklyn, NY' };
+  var client = { name: 'Sample client', email: 'client@example.com', address: '1 Example St, Brooklyn, NY', phone: '212-555-0123' };
   var receipt = pdfBlob_(lc8DocPdf_(a.jsPDF, a, { type: 'receipt', number: 'LC8-R-SAMPLE', date: date, job: 'Sample job', client: client,
     items: [{ description: 'Payment for invoice LC8-SAMPLE: Sample job', amount: 1200 }], paid_date: date, payment_method: 'Zelle', invoice_ref: 'LC8-SAMPLE' }), 'Sample receipt.pdf');
   var quote = pdfBlob_(lc8DocPdf_(a.jsPDF, a, { type: 'quote', number: 'LC8-Q-SAMPLE', date: date, job: 'Sample pedestal', client: { name: 'Sample client' },
@@ -3056,7 +3076,7 @@ function markPaid_(name, method) {
       var paidTotal = Math.round(items.reduce(function (a, it) { return a + it.amount; }, 0) * 100) / 100;
       var spec = {
         type: 'receipt', number: n.number, date: date, job: j.name,
-        client: { name: client, email: String(j.r[J.email - 1] || '').trim(), address: String(j.r[J.address - 1] || '').trim() },
+        client: clientBlock_(client, j.r[J.email - 1], j.r[J.address - 1]),
         items: items,
         paid_date: date, payment_method: method, invoice_ref: fromQuote || inv.number, ref_label: fromQuote ? 'For quote' : '', paid_label: isDeposit_(inv.notes) ? 'Deposit paid' : '', notes: depositNote
       };
@@ -3092,7 +3112,7 @@ function quoteTitle_(notes) {
 // the branded quote. q: { number, date, client, title, price, pct, deposit, scope, approve }; approve = the client's private approval link
 function quotePdf_(q, fileName) {
   var assets = brandAssets_();
-  var spec = { type: 'quote', number: q.number, date: q.date, job: q.title, client: { name: q.client }, items: [{ description: q.title, amount: q.price }] };
+  var spec = { type: 'quote', number: q.number, date: q.date, job: q.title, client: clientBlock_(q.client), items: [{ description: q.title, amount: q.price }] };
   if (q.scope) spec.scope_notes = q.scope;
   // over the approval limit nobody pays before signing: how to pay comes with the signed copy instead
   var later = q.approve || q.price > approvalOver_();
@@ -3879,7 +3899,7 @@ function jobFileNow_(name) {
 
   var assets = brandAssets_(true);
   var spec = {
-    job: j.name, client: String(r[J.client - 1] || ''), client_email: String(r[J.email - 1] || ''), client_address: String(r[J.address - 1] || ''),
+    job: j.name, client: String(r[J.client - 1] || ''), client_email: String(r[J.email - 1] || ''), client_address: String(r[J.address - 1] || ''), client_phone: clientBlock_(r[J.client - 1], r[J.email - 1]).phone,
     price: (Number(r[J.price - 1]) || 0) + extra + (changeOrderTotals_()[j.name.toLowerCase()] || 0), status: String(r[J.status - 1] || ''), completed: ymd(r[J.completed - 1]),
     notes: notes.filter(function (n) { return n; }).join(' '), day_rate: Number(getSetting_('Day rate')) || 600,
     made: Utilities.formatDate(new Date(), tz, 'MMMM d, yyyy h:mm a'),
@@ -3945,7 +3965,7 @@ function makeExtraInvoice_(name, line, amount, notes, col, kind) {
     var settings = settingsMap_();
     var spec = {
       type: 'invoice', number: n.number, date: date, job: j.name,
-      client: { name: client, email: String(j.r[J.email - 1] || '').trim(), address: String(j.r[J.address - 1] || '').trim() },
+      client: clientBlock_(client, j.r[J.email - 1], j.r[J.address - 1]),
       items: [{ description: line, amount: amount }],
       payment_terms: String(settings['Payment terms'] || ''), payment_instructions: payInstructions_(settings, amount), qr: payQr_(n.number, amount)
     };

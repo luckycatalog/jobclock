@@ -6,7 +6,7 @@
  * lc8DocPdf_(jsPDF, assets, spec) -> Uint8Array of the PDF
  *   assets: { regular, bold, mascot } as base64 (DejaVu Sans, DejaVu Sans Bold, mascot PNG),
  *           photos: [{ data: base64, format: 'JPEG' | 'PNG' }] for invoice receipt pages
- *   spec:   same fields as make_doc.py: type, number, date (YYYY-MM-DD), client {name, email, address},
+ *   spec:   same fields as make_doc.py: type, number, date (YYYY-MM-DD), client {name, email, address, phone},
  *           job, items [{description, amount}], notes, payment_terms, payment_instructions,
  *           valid_until, scope_notes, paid_date, payment_method, invoice_ref
  *   biz:    business details (business.json)
@@ -208,7 +208,7 @@ function lc8DocPdf_(jsPDF, assets, spec, biz) {
   var cl = spec.client || {};
   font(BOLD, 11); fill(INK);
   draw(L, y, cl.name || '');
-  [cl.address || '', cl.email || ''].forEach(function (ln) {
+  [cl.address || '', cl.phone || '', cl.email || ''].forEach(function (ln) {
     if (!ln) return;
     wrap(ln, REG, 10, 3.2 * INCH).forEach(function (l) {
       y -= 0.18 * INCH;
@@ -426,7 +426,7 @@ function lc8ApprovalPdf_(jsPDF, assets, s, biz) {
  * Private job file (make_job_file.py): cover with the striped "private" mascot and stat tiles, then hours by
  * task, documents (each number links to its PDF), material receipts, the time log by day and receipt photos.
  *   assets: as above plus privateMascot (base64 PNG, the star with yellow construction stripes)
- *   j: job, client, client_email, client_address, price, status, completed, notes, day_rate (default 600), made,
+ *   j: job, client, client_email, client_address, client_phone, price, status, completed, notes, day_rate (default 600), made,
  *      log [{date, task, hours}], receipts [{date, vendor, amount, add_to_invoice, notes, photo: {data, format}}],
  *      documents [{number, type, date, amount, related, link}]
  */
@@ -463,7 +463,7 @@ function lc8JobFilePdf_(jsPDF, assets, j, biz) {
   k.font(REG, 10.5);
   k.drawCentre(W / 2, y, sub, REG, 10.5);
   y -= 0.2 * INCH;
-  [j.client_address, j.client_email].forEach(function (ln) {
+  [j.client_address, j.client_phone, j.client_email].forEach(function (ln) {
     if (!ln) return;
     y -= 0.02 * INCH;
     k.drawCentre(W / 2, y, ln, REG, 10.5);
