@@ -2488,6 +2488,35 @@ function clientPageUrl_(quote) {
   return base + (quote ? (base.indexOf('?') < 0 ? '?' : '&') + 'q=' + encodeURIComponent(quote) : '');
 }
 
+// the note asking a client for their contact and billing details, for the emails around the approval page:
+// a boxed, bold block that's hard to miss. null when their details are already on file.
+// signed: true in their signed copy (with the link), false in the quote email (it comes after they approve)
+function detailsNote_(client, quote, signed) {
+  var url = clientPageUrl_(quote) || String(getSetting_('Client form') || '').trim();
+  if (!url || clientHasDetails_(client)) return null;
+  var title = signed ? 'One more step: add your billing details' : 'After you approve: add your billing details';
+  var line = signed ? 'We need your contact and billing details so the invoice and receipts reach you. It takes a minute. Already sent them? You\'re all set.' :
+    'Once you sign, you\'ll see a link to add your contact and billing details, so the invoice and receipts reach you. It\'s in your signed copy email too.';
+  return {
+    text: '*** ' + title.toUpperCase() + ' ***\n' + line + (signed ? '\n' + url : '') + '\n\n',
+    html: '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:4px 0 20px"><tr><td style="background:#fff4c2;border:2px solid #111;padding:16px 18px;color:#111">' +
+      '<div style="font-size:18px;font-weight:bold;margin-bottom:6px">' + escape_(title) + '</div><div>' + escape_(line) + '</div>' +
+      (signed ? '<div style="margin-top:14px"><a href="' + escape_(url) + '" style="display:inline-block;background:#111;color:#fff;font-weight:bold;text-decoration:none;padding:12px 18px">Add your details</a></div>' : '') +
+      '</td></tr></table>'
+  };
+}
+
+// a plain email body as HTML, with a details note's box where its text is
+function emailHtml_(body, note) {
+  var html = function (text) {
+    return text.split(/\n{2,}/).filter(function (p) { return p.trim(); }).map(function (p) {
+      return '<p style="margin:0 0 16px">' + escape_(p.trim()).replace(/https?:\/\/[^\s<]+/g, '<a href="$&" style="word-break:break-all">$&</a>').replace(/\n/g, '<br>') + '</p>';
+    }).join('');
+  };
+  var at = body.indexOf(note.text);
+  return '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#111">' + html(body.slice(0, at)) + note.html + html(body.slice(at + note.text.length)) + '</div>';
+}
+
 // the Drive folder a file sits in. Emails that attach a PDF link its folder, not the file: Gmail shows a file
 // link as a second attachment card, so the PDF looked attached twice.
 function folderUrl_(fileOrUrl) {
@@ -3247,10 +3276,14 @@ function finishApproval_(a) {
   if (!/client/.test(a.sent)) {
     // the one email that goes to a client by itself (Brent, Dec 28 2026): their own signed copy
     try {
-      MailApp.sendEmail({ to: r.email, name: LC8_BIZ.business_name, replyTo: LC8_BIZ.email, subject: 'Your signed copy: quote ' + c.quote + ', ' + c.job, attachments: files,
-        body: 'Hi ' + (r.name.split(' ')[0]) + ',\n\nThanks for approving quote ' + c.quote + ' for ' + c.job + ' (' + money_(c.price) + '). Your signed copy is attached' + (kept.length ? ', with the ' + kept.map(function (k) { return k.label.toLowerCase(); }).join(' and ') + ' it covers' : '') + '.\n\n' +
+      var ask = detailsNote_(c.client, c.quote, true);
+      var body = 'Hi ' + (r.name.split(' ')[0]) + ',\n\nThanks for approving quote ' + c.quote + ' for ' + c.job + ' (' + money_(c.price) + '). Your signed copy is attached' + (kept.length ? ', with the ' + kept.map(function (k) { return k.label.toLowerCase(); }).join(' and ') + ' it covers' : '') + '.\n\n' +
+          (ask ? ask.text : '') +
           (c.deposit > 0 ? 'Next is the ' + money_(c.deposit) + (c.deposit >= c.price ? ' payment' : ' deposit') + '. The details are on your quote.\n\n' : '') +
-          'If you didn\'t approve this, please reply right away.\n\nThanks,\n' + LC8_BIZ.owner.split(' ')[0] + '\n' + LC8_BIZ.business_name + ' \u00b7 ' + LC8_BIZ.phone });
+          'If you didn\'t approve this, please reply right away.\n\nThanks,\n' + LC8_BIZ.owner.split(' ')[0] + '\n' + LC8_BIZ.business_name + ' \u00b7 ' + LC8_BIZ.phone;
+      var mail = { to: r.email, name: LC8_BIZ.business_name, replyTo: LC8_BIZ.email, subject: 'Your signed copy: quote ' + c.quote + ', ' + c.job, attachments: files, body: body };
+      if (ask) mail.htmlBody = emailHtml_(body, ask);
+      MailApp.sendEmail(mail);
       note('client');
     } catch (err) {
       console.error('approval copy to client: ' + err);
@@ -3385,14 +3418,15 @@ function reminderDraft_(inv, to, client) {
 // a Gmail draft (never sent), then an email to you so it doesn't sit unnoticed in Drafts
 function makeDraft_(to, subject, body, files, what, extra) {
   extra = extra || {};
-  var draft, addressed = to;
+  var draft, addressed = to, options = { attachments: files, name: LC8_BIZ.business_name };
+  if (extra.htmlBody) options.htmlBody = extra.htmlBody;
   try {
-    draft = GmailApp.createDraft(to, subject, body, { attachments: files, name: LC8_BIZ.business_name });
+    draft = GmailApp.createDraft(to, subject, body, options);
   } catch (err) {
     if (to) throw err;
     // no client email on file: the draft is addressed to you instead; change the To line before sending
     addressed = '';
-    draft = GmailApp.createDraft(reportEmail_(), subject, body, { attachments: files, name: LC8_BIZ.business_name });
+    draft = GmailApp.createDraft(reportEmail_(), subject, body, options);
   }
   var link = 'https://mail.google.com/mail/u/0/#drafts';
   try { link += '?compose=' + draft.getMessage().getId(); } catch (err) {}
@@ -3414,11 +3448,15 @@ function docDraft_(d) {
   var first = String(d.client || '').split(/\s+/)[0] || 'there';
   var owner = String(LC8_BIZ.owner || '').split(' ')[0] || '';
   var sign = 'Thanks,\n' + owner + '\n' + LC8_BIZ.business_name + ' · ' + LC8_BIZ.phone;
-  var subject, msg;
+  var subject, msg, ask = null;
   if (d.kind === 'Quote') {
     subject = 'Quote ' + d.number + ': ' + d.title;
     msg = 'Attached is quote ' + d.number + ' for ' + d.title + ' (' + money_(d.amount) + '). Let me know if you have any questions' + (d.approve ? '' : ', or if you\'d like to go ahead') + '.\n\n';
-    if (d.approve) msg += 'When it all looks right, please approve it here: ' + d.approve + '\nIt takes a minute, and you\'ll get a signed copy by email. This link is private to you.\n\n';
+    if (d.approve) {
+      msg += 'When it all looks right, please approve it here: ' + d.approve + '\nIt takes a minute, and you\'ll get a signed copy by email. This link is private to you.\n\n';
+      ask = detailsNote_(d.client, d.number, false);
+      if (ask) msg += ask.text;
+    }
     var formUrl = clientPageUrl_(d.number) || String(getSetting_('Client form') || '');
     if (!d.approve && formUrl && !clientHasDetails_(d.client)) msg += 'If you\'d like to go ahead, please add your contact and billing details here so the invoice and receipts reach you: ' + formUrl + '\n\n';
     if (d.deposit) {
@@ -3438,7 +3476,7 @@ function docDraft_(d) {
     (d.folder ? ' · filed to ' + (d.url && folderUrl_(d.url) ? '<a href="' + folderUrl_(d.url) + '">' + escape_(d.folder) + '</a>' : escape_(d.folder)) : '') + '</p>' +
     (d.note ? '<p><i>' + escape_(d.note) + '</i></p>' : '') + '<p>The PDF is attached so you can check it first.</p>';
   try {
-    makeDraft_(d.to || '', subject, body, [d.blob], d.number + ' · ' + (d.client || d.title) + ' · ' + money_(d.amount), { subject: d.kind + ' ready', html: html, attach: true });
+    makeDraft_(d.to || '', subject, body, [d.blob], d.number + ' · ' + (d.client || d.title) + ' · ' + money_(d.amount), { subject: d.kind + ' ready', html: html, attach: true, htmlBody: ask ? emailHtml_(body, ask) : '' });
   } catch (err) {
     // no draft (bad address, Gmail down): still send you the PDF
     MailApp.sendEmail({ to: reportEmail_(), subject: d.kind + ' ready (no draft): ' + d.title + ' ' + d.number,
