@@ -27,11 +27,11 @@ h2{font-size:21px}.row .b{font-size:24px}
 .go{display:block;width:100%;font:400 19px/1.2 "Archivo Black","Arial Black",sans-serif;background:var(--ink);color:#fff;border:2px solid var(--ink);padding:18px 12px;text-align:center;text-decoration:none;cursor:pointer}
 .go:hover{background:#fff;color:var(--ink)}
 .say{font-size:15px;margin-top:10px}
-.copy{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--rule);padding:7px 0}
+.copy{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--rule);padding:12px 0}
 .copy span{overflow-wrap:anywhere;font-weight:500}
 .copy small{display:block;font-weight:400;font-size:13px;color:var(--grey)}
-.copy button{flex:none;min-width:84px;min-height:44px;font:600 15px Archivo,Arial,sans-serif;border:2px solid var(--ink);background:#fff;color:var(--ink);border-radius:0;cursor:pointer}
-.copy button.ok{background:var(--yellow)}
+.copy button{flex:none;min-width:104px;min-height:54px;font:400 17px "Archivo Black","Arial Black",sans-serif;border:2px solid var(--ink);background:var(--ink);color:#fff;border-radius:0;cursor:pointer}
+.copy button.ok{background:var(--yellow);color:var(--ink)}
 .hand{margin-top:12px}
 .state{text-align:center;padding:30px 0 6px}.state h1{font-size:clamp(36px,10vw,48px);margin-bottom:10px}
 .wait{text-align:center;color:var(--grey);padding:48px 0}
@@ -56,7 +56,6 @@ footer a{display:inline-block;padding:5px 0}
   function safe(url, host) { return String(url).indexOf(host) === 0 ? esc(url) : '#'; }
   function stop(title, text) { main.innerHTML = '<div class="state"><h1>' + esc(title) + '</h1><p>' + text + '</p></div>'; }
 
-  // copied before anything opens, so it also works when the tap leaves this page
   function copy(text) {
     var t = document.createElement('textarea'), ok = false;
     t.value = text; t.readOnly = true; t.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px';
@@ -77,9 +76,8 @@ footer a{display:inline-block;padding:5px 0}
     var z = v.zelle, n = v.venmo, plain = z ? Number(z.amount).toFixed(2) : '';
     main.innerHTML = '<div class="hero"><p class="grey">' + esc(v.label) + '</p><h1>' + esc(v.job) + '</h1></div>' +
       (z ? '<section><div class="row"><h2>Zelle</h2><span class="b">' + usd(z.amount) + '</span></div>' +
-        '<a class="go" id="zelle" href="' + safe(z.url, 'https://enroll.zellepay.com/') + '" target="_blank" rel="noopener">Pay with Zelle</a>' +
-        '<p class="say" id="zsay" role="status">Pick your bank and its app opens with my details in. Type or paste <b>' + plain + '</b> as the amount.</p>' +
-        '<div class="hand">' + line('Zelle to (' + esc(z.name) + ')', z.to) + line('Amount', usd(z.amount), plain) + line('Memo', v.label) + '</div></section>' : '') +
+        '<p class="say">Open your bank\'s app, go to Zelle, and paste these in.</p>' +
+        '<div class="hand">' + line('Zelle to (' + esc(z.name) + ')', z.to) + line('Amount', usd(z.amount), plain) + '</div></section>' : '') +
       (n ? '<section><div class="row"><h2>Venmo</h2><span class="b">' + usd(n.amount) + '</span></div>' +
         '<a class="go" href="' + safe(n.url, 'https://venmo.com/') + '" target="_blank" rel="noopener">Pay with Venmo</a>' +
         '<p class="say">Opens Venmo to ' + esc(n.to) + ' with everything filled in. Includes Venmo\'s ' + esc(n.fee) + ' fee.</p></section>' : '') +
@@ -91,9 +89,6 @@ footer a{display:inline-block;padding:5px 0}
           setTimeout(function () { b.textContent = 'Copy'; b.classList.remove('ok'); }, 2500);
         });
       };
-    });
-    if (z) document.getElementById('zelle').addEventListener('click', function () {
-      copy(plain).then(function (ok) { if (ok) document.getElementById('zsay').innerHTML = '<b>' + plain + ' is copied.</b> Pick your bank, then paste it as the amount.'; });
     });
   }
 
