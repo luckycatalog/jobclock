@@ -238,7 +238,7 @@ textarea{width:100%;min-height:220px;font:400 17px/1.5 Archivo,Arial,sans-serif;
       (fresh ? 'Thank you. Your signed copy is on its way to ' + esc(view.email) + '.' : 'This quote is signed and locked. Nothing more to do here.') + '</p>' +
       '<div class="rec"><div class="ink" id="ink2" aria-hidden="true">' + esc(view.name) + '</div><dl><div><dt>Signed by</dt><dd>' + esc(view.name) + '</dd></div><div><dt>When</dt><dd>' + esc(view.when) + '</dd></div><div><dt>Quote</dt><dd>' + esc(q.quote) + ', ' + esc(q.job) + ', ' + usd(q.price) + '</dd></div></dl></div>' +
       '<button class="go plain" id="copy" type="button"></button><p class="err" id="err" role="alert"></p>' +
-      (fresh ? '<section class="next"><h2>What\'s next</h2><ul>' + (q.deposit > 0 ? '<li><b>' + (view.pay ? '<a href="' + esc(view.pay) + '">' : '') + 'Pay the ' + usd(q.deposit) + (q.deposit >= q.price ? '' : ' deposit') + (view.pay ? '</a>' : '') + '</b><span>' + (view.pay ? 'Zelle or Venmo' : 'Details are on your quote') + '</span></li>' : '') +
+      (fresh ? '<section class="next"><h2>What\'s next</h2><ul>' + (q.deposit > 0 ? '<li><b>' + (view.pay ? '<a href="' + esc(view.pay) + '">' : '') + 'Pay the ' + usd(q.deposit) + (q.deposit >= q.price ? '' : ' deposit') + (view.pay ? '</a>' : '') + '</b><span>' + (view.pay ? 'Zelle or Venmo' : 'How to pay is in your signed copy email') + '</span></li>' : '') +
         (view.details ? '<li><b><a href="' + esc(view.details) + '">Add your billing details</a></b><span>So your invoice reaches you</span></li>' : '') +
         '<li><b>Work gets scheduled</b><span>Brent will be in touch</span></li></ul></section>' : '') + '</div>';
     copyButton(!fresh);
