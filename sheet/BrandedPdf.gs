@@ -300,7 +300,7 @@ function lc8DocPdf_(jsPDF, assets, spec, biz) {
   });
 
   // QR codes: pay an invoice or deposit, approve a quote, send client details
-  // (spec.qr = one or a list of { modules: ['1010...', ...], title, text, url, link })
+  // (spec.qr = one or a list of { modules: ['1010...', ...], title, text, link }; the code and the words beside it are one link)
   [].concat(spec.qr || []).filter(function (q) { return q && q.modules && q.modules.length; }).forEach(function (qr) {
     var mods = qr.modules, n = mods.length, size = 0.95 * INCH, cell = size / n;
     var top = y + 0.1 * INCH;
@@ -315,7 +315,13 @@ function lc8DocPdf_(jsPDF, assets, spec, biz) {
     spaced(qr.title || 'CLIENT DETAILS', tx, ty, REG, 8.5, 1.2);
     fill(INK);
     wrap(qr.text || '', REG, 10, R - tx).forEach(function (l) { ty -= 0.18 * INCH; font(REG, 10); draw(tx, ty, l); });
-    if (qr.url) { ty -= 0.2 * INCH; fill(GREY); font(REG, 9); draw(tx, ty, qr.url); }
+    if (qr.link) {
+      // people on a screen need to see it's a link, not only something to scan
+      var tap = 'Click or tap here';
+      ty -= 0.21 * INCH;
+      font(BOLD, 10); draw(tx, ty, tap);
+      doc.rect(tx, k.Y(ty - 2), doc.getTextWidth(tap), 0.8, 'F');
+    }
     if (qr.link) doc.link(L, k.Y(top), R - L, size, { url: qr.link });
     y = top - size - 0.3 * INCH;
   });

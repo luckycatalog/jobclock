@@ -2957,6 +2957,13 @@ function payGet_(b) {
   }
 }
 
+// over the approval limit, how to pay waits until they've signed: this line stands in for it on the quote and its email
+function payLater_(number, full) {
+  var url = '';
+  try { url = payUrl_(number + '-D'); } catch (err) { console.error('pay link: ' + err); }
+  return 'Once you approve, you\'ll get ' + (url ? 'a button to pay' + (full ? '' : ' the deposit') : 'the payment details') + '.';
+}
+
 // how to pay, for client emails: { text, html } like detailsNote_, with a button when there's a pay page. null = nothing to say
 function payNote_(number, amount) {
   var plain = payInstructions_(settingsMap_(), amount), url = '';
@@ -2974,11 +2981,11 @@ function payNote_(number, amount) {
 }
 
 // the QR code for a PDF, or null
-function payQr_(number, amount) {
+function payQr_(number, amount, title) {
   try {
     var url = amount > 0 ? payUrl_(number) : '';
-    return url ? { modules: qrModules_(url), title: 'SCAN TO PAY', link: url,
-      text: 'Point your phone\'s camera here, or click this if you\'re on a screen. Venmo opens filled in. For Zelle, tap to copy the details and paste them in your bank\'s app.' } : null;
+    return url ? { modules: qrModules_(url), title: title || 'PAY THIS INVOICE', link: url,
+      text: 'Scan the code, or click the link, to pay ' + money_(amount) + ' by Venmo or Zelle.' } : null;
   } catch (err) {
     console.log('no pay QR on ' + number + ': ' + err);
     return null;
@@ -3071,21 +3078,23 @@ function quotePdf_(q, fileName) {
   var assets = brandAssets_();
   var spec = { type: 'quote', number: q.number, date: q.date, job: q.title, client: { name: q.client }, items: [{ description: q.title, amount: q.price }] };
   if (q.scope) spec.scope_notes = q.scope;
+  // over the approval limit nobody pays before signing: how to pay comes with the signed copy instead
+  var later = q.approve || q.price > approvalOver_();
   if (q.deposit > 0) {
     spec.deposit_note = q.pct === 100
       ? 'Payment in full required: ' + money_(q.deposit) + '.'
       : q.pct + '% deposit required: ' + money_(q.deposit) + '. The deposit comes off the final invoice.';
-    spec.payment_instructions = payInstructions_(settingsMap_(), q.deposit);
+    if (later) spec.deposit_note += ' ' + payLater_(q.number, q.pct === 100);
+    else spec.payment_instructions = payInstructions_(settingsMap_(), q.deposit);
   }
   spec.qr = [];
-  // over the approval limit the pay link comes with the signed copy instead, so nobody pays before signing
-  if (q.deposit > 0 && !q.approve) spec.qr.push(payQr_(q.number + '-D', q.deposit));
+  if (q.deposit > 0 && !later) spec.qr.push(payQr_(q.number + '-D', q.deposit, q.pct === 100 ? 'PAY IN FULL' : 'PAY THE DEPOSIT'));
   // QR code to the approval page, or on smaller quotes to the client details page, so a printed quote works too
   var page = q.approve || (clientHasDetails_(q.client) ? '' : clientPageUrl_(q.number));
   if (page) {
     try {
-      spec.qr.push({ modules: qrModules_(page), title: q.approve ? 'APPROVE THIS QUOTE' : 'YOUR DETAILS', link: page, url: page.replace(/^https?:\/\//, ''),
-        text: q.approve ? 'Scan, or open the link below, to approve the scope and price. This link is private to you.' : 'Scan to send your contact and billing details so the invoice and receipts reach you.' });
+      spec.qr.push({ modules: qrModules_(page), title: q.approve ? 'APPROVE THIS QUOTE' : 'YOUR DETAILS', link: page,
+        text: q.approve ? 'Scan the code, or click the link, to approve the scope and price. This link is private to you.' : 'Scan the code, or click the link, to send your contact and billing details.' });
     } catch (err) { console.log('no QR on quote: ' + err); }
   }
   return pdfBlob_(lc8DocPdf_(assets.jsPDF, assets, spec), fileName);
@@ -3449,7 +3458,7 @@ function finishApproval_(a) {
       var pay = c.deposit > 0 ? payNote_(c.quote + '-D', c.deposit) : null;
       var body = 'Hi ' + (r.name.split(' ')[0]) + ',\n\nThanks for approving quote ' + c.quote + ' for ' + c.job + ' (' + money_(c.price) + '). Your signed copy is attached' + (kept.length ? ', with the ' + kept.map(function (k) { return k.label.toLowerCase(); }).join(' and ') + ' it covers' : '') + '.\n\n' +
           (ask ? ask.text : '') +
-          (c.deposit > 0 ? 'Next is the ' + money_(c.deposit) + (c.deposit >= c.price ? ' payment' : ' deposit') + (pay ? '.\n\n' + pay.text : '. The details are on your quote.\n\n') : '') +
+          (c.deposit > 0 ? 'Next is the ' + money_(c.deposit) + (c.deposit >= c.price ? ' payment' : ' deposit') + (pay ? '.\n\n' + pay.text : '. I\'ll send you the payment details.\n\n') : '') +
           'If you didn\'t approve this, please reply right away.\n\nThanks,\n' + LC8_BIZ.owner.split(' ')[0] + '\n' + LC8_BIZ.business_name + ' \u00b7 ' + LC8_BIZ.phone;
       var mail = { to: r.email, name: LC8_BIZ.business_name, replyTo: LC8_BIZ.email, subject: 'Your signed copy: quote ' + c.quote + ', ' + c.job, attachments: files, body: body };
       var mailHtml = emailHtml_(body, [ask, pay]);
@@ -3629,10 +3638,8 @@ function docDraft_(d) {
     ask = detailsNote_(d.client, d.number, d.approve ? 'approve' : d.deposit ? 'go pay' : 'go');
     if (ask) msg += ask.text;
     if (d.deposit) {
-      // over the approval limit the button comes with the signed copy, so nobody pays before signing
-      var dpay = d.approve ? payInstructions_(settingsMap_(), d.deposit) : '';
       if (!d.approve) payBox = payNote_(d.number + '-D', d.deposit);
-      msg += (d.depositPct === 100 ? 'Payment in full required: ' : d.depositPct + '% deposit required: ') + money_(d.deposit) + '.\n\n' + (payBox ? payBox.text : dpay ? 'How to pay:\n' + dpay + '\n\n' : '');
+      msg += (d.depositPct === 100 ? 'Payment in full required: ' : d.depositPct + '% deposit required: ') + money_(d.deposit) + '.' + (d.approve ? ' ' + payLater_(d.number, d.depositPct === 100) : '') + '\n\n' + (payBox ? payBox.text : '');
     }
   } else if (d.kind === 'Receipt') {
     subject = 'Receipt ' + d.number + ': ' + d.title;
