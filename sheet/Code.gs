@@ -2493,20 +2493,26 @@ function clientPageUrl_(quote) {
   return base + (quote ? (base.indexOf('?') < 0 ? '?' : '&') + 'q=' + encodeURIComponent(quote) : '');
 }
 
-// the note asking a client for their contact and billing details, for the emails around the approval page:
+// the note asking a client for their contact and billing details, for quote and signed copy emails:
 // a boxed, bold block that's hard to miss. null when their details are already on file.
-// signed: true in their signed copy (with the link), false in the quote email (it comes after they approve)
-function detailsNote_(client, quote, signed) {
+// when: 'signed' in their signed copy, 'approve' in a quote email with an approval link (it comes after they
+// sign, so no link yet), 'go' in a quote email that needs no approval, 'go pay' when there's a deposit under it
+function detailsNote_(client, quote, when) {
   var url = clientPageUrl_(quote) || String(getSetting_('Client form') || '').trim();
   if (!url || clientHasDetails_(client)) return null;
-  var title = signed ? 'One more step: add your billing details' : 'After you approve: add your billing details';
-  var line = signed ? 'We need your contact and billing details so the invoice and receipts reach you. It takes a minute. Already sent them? You\'re all set.' :
-    'Once you sign, you\'ll see a link to add your contact and billing details, so the invoice and receipts reach you. It\'s in your signed copy email too.';
+  var need = 'We need your contact and billing details so the invoice and receipts reach you. It takes a minute.';
+  var say = {
+    signed: ['One more step: add your billing details', need + ' Already sent them? You\'re all set.'],
+    approve: ['After you approve: add your billing details', 'Once you sign, you\'ll see a link to add your contact and billing details, so the invoice and receipts reach you. It\'s in your signed copy email too.'],
+    go: ['Ready to go ahead? Add your billing details', need],
+    'go pay': ['Ready to go ahead? Add your billing details', need + ' Then pay below.']
+  }[when];
+  var title = say[0], line = say[1], link = when !== 'approve';
   return {
-    text: '*** ' + title.toUpperCase() + ' ***\n' + line + (signed ? '\n' + url : '') + '\n\n',
+    text: '*** ' + title.toUpperCase() + ' ***\n' + line + (link ? '\n' + url : '') + '\n\n',
     html: '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:4px 0 20px"><tr><td style="background:#fff4c2;border:2px solid #111;padding:16px 18px;color:#111">' +
       '<div style="font-size:18px;font-weight:bold;margin-bottom:6px">' + escape_(title) + '</div><div>' + escape_(line) + '</div>' +
-      (signed ? '<div style="margin-top:14px"><a href="' + escape_(url) + '" style="display:inline-block;background:#111;color:#fff;font-weight:bold;text-decoration:none;padding:12px 18px">Add your details</a></div>' : '') +
+      (link ? '<div style="margin-top:14px"><a href="' + escape_(url) + '" style="display:inline-block;background:#111;color:#fff;font-weight:bold;text-decoration:none;padding:12px 18px">Add your details</a></div>' : '') +
       '</td></tr></table>'
   };
 }
@@ -3439,7 +3445,7 @@ function finishApproval_(a) {
   if (!/client/.test(a.sent)) {
     // the one email that goes to a client by itself (Brent, Dec 28 2026): their own signed copy
     try {
-      var ask = detailsNote_(c.client, c.quote, true);
+      var ask = detailsNote_(c.client, c.quote, 'signed');
       var pay = c.deposit > 0 ? payNote_(c.quote + '-D', c.deposit) : null;
       var body = 'Hi ' + (r.name.split(' ')[0]) + ',\n\nThanks for approving quote ' + c.quote + ' for ' + c.job + ' (' + money_(c.price) + '). Your signed copy is attached' + (kept.length ? ', with the ' + kept.map(function (k) { return k.label.toLowerCase(); }).join(' and ') + ' it covers' : '') + '.\n\n' +
           (ask ? ask.text : '') +
@@ -3619,13 +3625,9 @@ function docDraft_(d) {
   if (d.kind === 'Quote') {
     subject = 'Quote ' + d.number + ': ' + d.title;
     msg = 'Attached is quote ' + d.number + ' for ' + d.title + ' (' + money_(d.amount) + '). Let me know if you have any questions' + (d.approve ? '' : ', or if you\'d like to go ahead') + '.\n\n';
-    if (d.approve) {
-      msg += 'When it all looks right, please approve it here: ' + d.approve + '\nIt takes a minute, and you\'ll get a signed copy by email. This link is private to you.\n\n';
-      ask = detailsNote_(d.client, d.number, false);
-      if (ask) msg += ask.text;
-    }
-    var formUrl = clientPageUrl_(d.number) || String(getSetting_('Client form') || '');
-    if (!d.approve && formUrl && !clientHasDetails_(d.client)) msg += 'If you\'d like to go ahead, please add your contact and billing details here so the invoice and receipts reach you: ' + formUrl + '\n\n';
+    if (d.approve) msg += 'When it all looks right, please approve it here: ' + d.approve + '\nIt takes a minute, and you\'ll get a signed copy by email. This link is private to you.\n\n';
+    ask = detailsNote_(d.client, d.number, d.approve ? 'approve' : d.deposit ? 'go pay' : 'go');
+    if (ask) msg += ask.text;
     if (d.deposit) {
       // over the approval limit the button comes with the signed copy, so nobody pays before signing
       var dpay = d.approve ? payInstructions_(settingsMap_(), d.deposit) : '';
