@@ -12,6 +12,8 @@
  *     and the quote's PDF moves into the job's folder. You can also type a quote number into the Quote column.
  *   - signed drawings: a client's reply with the signed drawing attached is filed in the job's folder and on Documents
  *     (hourly), with a short email to you; so is an email that says "Scope and quote approved"; if the job is unclear it asks you by email and files it from your reply
+ *   - quotes over $1,000: the client approves on a private web page (web/approve) and signs by typing their name; the signed PDF is filed
+ *     with the job and emailed to them and to you (Approvals tab)
  *   - renames: rename a job on Jobo or in the Job column; Log, Receipts, Documents and the folder follow
  *   - Jobo Office also: Mark paid (branded client receipt), New quote (branded quote), Overdue (Gmail reminder
  *     draft to the client, never sent), Job file (branded private PDF), Close a job; Add material on a job
@@ -108,6 +110,8 @@ var SETTINGS_DEFAULTS = [
   ['Set-aside: NY State %', 5.5],
   ['Set-aside: NYC %', 3.5],
   ['Client page', 'https://luckycatalog.github.io/jobclock/details/'],
+  ['Approval page', 'https://luckycatalog.github.io/jobclock/approve/'],
+  ['Approval page over ($)', 1000],
   ['Report email', ''],
   ['Receipt form', ''],
   ['Receipt form id', ''],
@@ -240,6 +244,8 @@ function doPost(e) {
   }
   // the public client details page: no sync key, only ever adds to the Clients tab
   if (body.action === 'clientDetails') return reply_(clientIntake_(body));
+  // the public quote approval page: no sync key, every request needs that quote's own private link
+  if (/^approv/.test(String(body.action || ''))) return reply_(approvalRequest_(body));
   if (body.token !== SYNC_KEY) return reply_({ ok: false, error: 'wrong sync key' });
 
   var lock = LockService.getScriptLock();
@@ -869,6 +875,7 @@ function hourly() {
   // before clientEmailsFromReplies_, so an approval from a new address is still seen as new
   try { checkSignedDrawings(); } catch (err) { console.error('signed drawings: ' + err); }
   try { clientEmailsFromReplies_(); } catch (err) { console.error('client replies: ' + err); }
+  try { approvalChecks_(); } catch (err) { console.error('approvals: ' + err); }
   try { taxChecks_(); } catch (err) { console.error('taxes: ' + err); }
   updateJobStats_();
   refreshJobChoices_();
@@ -1013,13 +1020,13 @@ function fileLinkedQuotes_() {
         d.job = name;
       }
       quoteDeposit_(d, name, byNumber, docsSheet);
-      // signed drawings and approval emails that came in before this was a job
+      // signed drawings, approval emails and signed approvals that came in before this was a job
       drawings.forEach(function (w) {
         if (w.job || !folderId || w.related.toUpperCase() !== num.toUpperCase()) return;
         try {
           var f = DriveApp.getFileById(idFromUrl_(w.link));
           f.moveTo(DriveApp.getFolderById(folderId));
-          f.setName(f.getName().replace(/^(\d{4}-\d\d-\d\d) .* - ((?:Signed drawing|Approval email)( \d+)?\.\w+)$/, function (all, day, rest) { return day + ' ' + name + ' - ' + rest; }));
+          f.setName(f.getName().replace(/^(\d{4}-\d\d-\d\d) .* - ((?:Signed drawing|Approval email|Signed approval)( \d+)?\.\w+)$/, function (all, day, rest) { return day + ' ' + name + ' - ' + rest; }));
           docsSheet.getRange(w.row, D.job).setValue(name);
           w.job = name;
           moved++;
@@ -1354,7 +1361,7 @@ var APPROVAL_ASK = 'Is this quote approved?';
 
 function isSignOff_(type) {
   type = String(type || '').trim().toLowerCase();
-  return type === DRAWING.toLowerCase() || type === APPROVAL.toLowerCase();
+  return type === DRAWING.toLowerCase() || type === APPROVAL.toLowerCase() || type === SIGNED.toLowerCase();
 }
 
 function checkSignedDrawings() {
@@ -2865,6 +2872,28 @@ function quoteTitle_(notes) {
   return t.length && t.length <= 40 && !/made from|declin|lost/i.test(t) ? t : '';
 }
 
+// the branded quote. q: { number, date, client, title, price, pct, deposit, scope, approve }; approve = the client's private approval link
+function quotePdf_(q, fileName) {
+  var assets = brandAssets_();
+  var spec = { type: 'quote', number: q.number, date: q.date, job: q.title, client: { name: q.client }, items: [{ description: q.title, amount: q.price }] };
+  if (q.scope) spec.scope_notes = q.scope;
+  if (q.deposit > 0) {
+    spec.deposit_note = q.pct === 100
+      ? 'Payment in full required: ' + money_(q.deposit) + '.'
+      : q.pct + '% deposit required: ' + money_(q.deposit) + '. The deposit comes off the final invoice.';
+    spec.payment_instructions = payInstructions_(settingsMap_(), q.deposit);
+  }
+  // QR code to the approval page, or on smaller quotes to the client details page, so a printed quote works too
+  var page = q.approve || (clientHasDetails_(q.client) ? '' : clientPageUrl_(q.number));
+  if (page) {
+    try {
+      spec.qr = { modules: qrModules_(page), title: q.approve ? 'APPROVE THIS QUOTE' : 'YOUR DETAILS', link: page, url: page.replace(/^https?:\/\//, ''),
+        text: q.approve ? 'Scan, or open the link below, to approve the scope and price. This link is private to you.' : 'Scan to send your contact and billing details so the invoice and receipts reach you.' };
+    } catch (err) { console.log('no QR on quote: ' + err); }
+  }
+  return pdfBlob_(lc8DocPdf_(assets.jsPDF, assets, spec), fileName);
+}
+
 // { client, title, price } -> branded quote in Lucky Catalog 8 > Quotes, logged with Job blank (not a job yet)
 function makeQuote_(q) {
   var out = { made: [], problems: [] };
@@ -2876,41 +2905,442 @@ function makeQuote_(q) {
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
-    var assets = brandAssets_();
     var n = nextNumber_('Quote prefix', 'Next quote number', 'LC8-Q', 1001);
     var date = today_();
-    var spec = { type: 'quote', number: n.number, date: date, job: title, client: { name: client }, items: [{ description: title, amount: price }] };
     // optional deposit on the quote: the amount and how to pay it, so the client can pay it without another email
-    var pct = Number(q.deposit) || 0, deposit = 0;
-    if (pct > 0 && pct <= 100) {
-      deposit = Math.round(price * pct) / 100;
-      spec.deposit_note = pct === 100
-        ? 'Payment in full required: ' + money_(deposit) + '.'
-        : pct + '% deposit required: ' + money_(deposit) + '. The deposit comes off the final invoice.';
-      spec.payment_instructions = payInstructions_(settingsMap_(), deposit);
-    }
-    // QR code to the client details page, so a printed quote works too
-    var page = clientPageUrl_(n.number);
-    if (page && !clientHasDetails_(client)) {
-      try {
-        spec.qr = { modules: qrModules_(page), title: 'YOUR DETAILS', text: 'Scan to send your contact and billing details so the invoice and receipts reach you.',
-          url: page.replace(/^https?:\/\//, '') };
-      } catch (err) { console.log('no QR on quote: ' + err); }
-    }
+    var pct = Number(q.deposit) || 0, deposit = pct > 0 && pct <= 100 ? Math.round(price * pct) / 100 : 0;
     var fileName = date + ' ' + client + ' - Quote ' + n.number + '.pdf';
-    var blob = pdfBlob_(lc8DocPdf_(assets.jsPDF, assets, spec), fileName);
+    var blob = quotePdf_({ number: n.number, date: date, client: client, title: title, price: price, pct: pct, deposit: deposit }, fileName);
     var biz = String(getSetting_('Business name') || 'Lucky Catalog 8');
     var file = child_(child_(DriveApp.getRootFolder(), biz), 'Quotes').createFile(blob);
     n.commit();
     documentsTab_().appendRow([n.number, 'Quote', date, '', client, price, '', file.getUrl(), title + (deposit ? ' | ' + pct + '% deposit ' + money_(deposit) : '')]);
     SpreadsheetApp.flush();
-    docDraft_({ kind: 'Quote', number: n.number, title: title, client: client, to: clientEmail_(client) || (clientFor_(client) || {}).email || '', amount: price, deposit: deposit, depositPct: pct, blob: blob, url: file.getUrl(), folder: 'Quotes',
-      note: 'When it turns into a job, pick it under + New job on Jobo and the PDF moves into the job\'s folder.' });
+    var to = clientEmail_(client) || (clientFor_(client) || {}).email || '';
     out.made = [n.number];
+    // over the limit the client approves it on a page, which needs your scope first: the client draft waits for that
+    if (price > approvalOver_()) {
+      startApproval_({ number: n.number, title: title, client: client, to: to, price: price, deposit: deposit, url: file.getUrl() });
+      return out;
+    }
+    docDraft_({ kind: 'Quote', number: n.number, title: title, client: client, to: to, amount: price, deposit: deposit, depositPct: pct, blob: blob, url: file.getUrl(), folder: 'Quotes',
+      note: 'When it turns into a job, pick it under + New job on Jobo and the PDF moves into the job\'s folder.' });
     return out;
   } finally {
     lock.releaseLock();
   }
+}
+
+// ---------- quote approval page (quotes over Settings "Approval page over ($)") ----------
+//
+// The client opens a private link (web/approve in this repo; the key is after the #, so it never reaches the
+// web host's logs), reads the scope, price and drawing, and signs by typing their name. One row per link on the
+// Approvals tab. Jobo quotes add their own row and wait for your scope; Quoto fills in a spare row, whose link is
+// already made. The page sends back a fingerprint of exactly what it showed, and an approval only counts if that is
+// still what the row and its files say. Once signed, what was agreed is frozen in the row and nothing changes it.
+
+var A = { link: 1, status: 2, quote: 3, client: 4, email: 5, job: 6, price: 7, deposit: 8, scope: 9, pdf: 10, drawing: 11, signedBy: 12, signedAt: 13, copy: 14, sent: 15, print: 16, record: 17, own: 18 };
+var APPROVAL_HEADERS = ['Link', 'Status', 'Quote', 'Client', 'Client email', 'Job', 'Price', 'Deposit', 'Scope', 'Quote PDF', 'Drawing', 'Signed by', 'Signed at', 'Signed copy', 'Emailed', 'Fingerprint', 'Record (don\'t edit)', 'Scope link (private)'];
+var SIGNED = 'Signed approval';
+var SPARE = 'Spare', NEEDS_SCOPE = 'Needs scope', READY = 'Ready', APPROVED = 'Approved', REPLACED = 'Replaced';
+var SPARE_LINKS = 5;
+var APPROVAL_CHECK = 'Scope and quote approved';
+
+function approvalsTab_() {
+  var sheet = tab_('Approvals', APPROVAL_HEADERS);
+  return sheet;
+}
+
+// about 130 random bits, short enough to print. letters and digits only: mail apps cut a - or _ off the end of a link
+function approvalKey_() {
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.getUuid() + Utilities.getUuid());
+  return Utilities.base64Encode(bytes).replace(/[^A-Za-z0-9]/g, '').slice(0, 22);
+}
+
+function approvalUrl_(key, own) {
+  var base = String(getSetting_('Approval page') || '').trim();
+  return base ? base + '#' + (own ? 'own.' : '') + key : '';
+}
+
+function approvalKeyOf_(link) {
+  var m = /#(?:own\.)?([\w-]{22})$/.exec(String(link || '').trim());
+  return m ? m[1] : '';
+}
+
+// the price a quote has to be over to need approval; 0 or blank in Settings turns the page off for Jobo quotes
+function approvalOver_() {
+  var v = getSetting_('Approval page over ($)');
+  return v === '' || !(Number(v) > 0) || !getSetting_('Approval page') ? Infinity : Number(v);
+}
+
+function approvalRows_() {
+  var sheet = ss_().getSheetByName('Approvals');
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  var num = function (v) { return Math.round((Number(String(v == null ? '' : v).replace(/[^0-9.\-]/g, '')) || 0) * 100) / 100; };
+  var text = function (v) { return String(v == null ? '' : v).trim(); };
+  return sheet.getRange(2, 1, sheet.getLastRow() - 1, APPROVAL_HEADERS.length).getValues().map(function (r, i) {
+    return { row: i + 2, sheet: sheet, link: text(r[A.link - 1]), status: text(r[A.status - 1]), quote: text(r[A.quote - 1]).toUpperCase(), client: text(r[A.client - 1]),
+      email: text(r[A.email - 1]).toLowerCase(), job: text(r[A.job - 1]), price: num(r[A.price - 1]), deposit: num(r[A.deposit - 1]), scope: text(r[A.scope - 1]).replace(/\r\n?/g, '\n'),
+      pdf: text(r[A.pdf - 1]), drawing: text(r[A.drawing - 1]), signedBy: text(r[A.signedBy - 1]), copy: text(r[A.copy - 1]), sent: text(r[A.sent - 1]),
+      print: text(r[A.print - 1]), record: text(r[A.record - 1]), own: text(r[A.own - 1]) };
+  });
+}
+
+function approvalSet_(a, col, value) {
+  a.sheet.getRange(a.row, col).setValue(value);
+}
+
+function approvalByKey_(key, own) {
+  key = String(key || '');
+  if (!/^[\w-]{22}$/.test(key)) return null;
+  return approvalRows_().filter(function (a) { return approvalKeyOf_(own ? a.own : a.link) === key; })[0] || null;
+}
+
+// the newest live approval row of a quote
+function approvalOfQuote_(number) {
+  number = String(number || '').toUpperCase();
+  return approvalRows_().filter(function (a) { return a.quote === number && a.status !== REPLACED; }).pop() || null;
+}
+
+// always a few links ready for Quoto to use
+function ensureSpareLinks_() {
+  if (!getSetting_('Approval page')) return;
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var sheet = approvalsTab_();
+    var spare = approvalRows_().filter(function (a) { return a.link && !a.quote && a.status === SPARE; }).length;
+    for (; spare < SPARE_LINKS; spare++) sheet.appendRow([approvalUrl_(approvalKey_()), SPARE]);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function sha_(bytes) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes).map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join('');
+}
+
+var APPROVAL_TYPES = { 'application/pdf': '.pdf', 'image/png': '.png', 'image/jpeg': '.jpg' };
+
+// a file the approval covers: { type, sha, blob }. the fingerprint is remembered until the file changes, so the page opens faster
+function approvalFileInfo_(link, withBlob) {
+  var file = DriveApp.getFileById(idFromUrl_(link));
+  var type = file.getMimeType();
+  if (!APPROVAL_TYPES[type]) throw new Error('"' + file.getName() + '" is not a PDF, PNG or JPG');
+  if (file.isTrashed()) throw new Error('"' + file.getName() + '" is in the trash');
+  if (file.getSize() > 15e6) throw new Error('"' + file.getName() + '" is over 15 MB');
+  var cache = CacheService.getScriptCache(), key = 'sha:' + file.getId() + ':' + file.getLastUpdated().getTime();
+  var sha = withBlob ? '' : cache.get(key);
+  var blob = null;
+  if (!sha) {
+    blob = file.getBlob();
+    sha = sha_(blob.getBytes());
+    cache.put(key, sha, 21600);
+  }
+  return { type: type, sha: sha, blob: blob };
+}
+
+// what the client agrees to, word for word. it is part of the fingerprint and is kept with the signature
+function approvalTerms_(a) {
+  var what = a.drawing ? 'the scope, drawing and price' : 'the scope and price';
+  var start = !(a.deposit > 0) ? 'Work starts once this approval is in.'
+    : 'Work starts once this approval and the ' + money_(a.deposit) + (a.deposit >= a.price ? ' payment' : ' deposit') + ' are in.';
+  return 'I approve quote ' + a.quote + ': ' + what + ' of ' + money_(a.price) + ', exactly as shown here. I can approve this for ' + a.client + '. ' + start +
+    ' Any change to the work or price needs approval from both of us in writing. I agree to sign electronically, and typing my name is my signature.';
+}
+
+// why a row can't be approved yet, in words for you; '' = it can
+function approvalProblem_(a, doc) {
+  if (!a.quote) return 'no quote number';
+  if (!a.client) return 'no client';
+  if (!a.job) return 'no job name';
+  if (!(a.price > 0)) return 'no price';
+  if (a.deposit < 0 || a.deposit > a.price) return 'the deposit is more than the price';
+  if (!a.scope) return 'no scope';
+  if (a.scope.length > 3000) return 'the scope is too long (over 3,000 characters)';
+  if (!a.pdf) return 'no quote PDF';
+  if (doc && doc.amount && Math.abs(doc.amount - a.price) > 0.005) return 'the price here (' + money_(a.price) + ') is not the one on Documents (' + money_(doc.amount) + ')';
+  return '';
+}
+
+function approvalDoc_(a) {
+  return documentRows_().filter(function (d) { return d.type === 'quote' && d.number.toUpperCase() === a.quote; })[0] || null;
+}
+
+// everything on the page, plus its fingerprint. throws if the row isn't ready
+function approvalContent_(a) {
+  var doc = approvalDoc_(a);
+  var problem = approvalProblem_(a, doc);
+  if (problem) throw new Error(problem);
+  var date = doc && asDate_(doc.date);
+  var c = { quote: a.quote, client: a.client, job: a.job, price: a.price, deposit: a.deposit, scope: a.scope,
+    date: date ? Utilities.formatDate(date, Session.getScriptTimeZone(), 'yyyy-MM-dd') : '', check: APPROVAL_CHECK, terms: approvalTerms_(a),
+    pdf: approvalFileInfo_(a.pdf).sha, drawing: a.drawing ? approvalFileInfo_(a.drawing).sha : '' };
+  return { content: c, print: approvalPrint_(c) };
+}
+
+function approvalPrint_(content) {
+  return sha_(Utilities.newBlob(JSON.stringify(content)).getBytes());
+}
+
+// a declined quote or a row you or Quoto marked Replaced can't be approved
+function approvalDead_(a) {
+  if (a.status === REPLACED) return true;
+  var doc = approvalDoc_(a);
+  return !!doc && /declin|lost|dead|cancel/i.test(doc.notes);
+}
+
+function maskEmail_(e) {
+  return e ? e.replace(/^(.)[^@]*/, '$1\u2022\u2022\u2022') : '';
+}
+
+function approvalEmail_(a) {
+  var e = a.email || clientEmail_(a.client) || (clientFor_(a.client) || {}).email || '';
+  e = String(e).trim().toLowerCase();
+  return isEmail_(e) ? e : '';
+}
+
+function isEmail_(e) {
+  return e.length <= 120 && /^[^\s@<>,;"']+@[^\s@<>,;"']+\.[a-z]{2,}$/i.test(e);
+}
+
+// the page's requests. no sync key: each one needs a link's own key, and can only touch that row
+function approvalRequest_(b) {
+  var action = String(b.action), oops = { ok: false, error: 'Something went wrong. Please email ' + LC8_BIZ.email + '.' };
+  try {
+    if (action === 'approvalScope') return approvalScope_(b);
+    var a = approvalByKey_(b.key);
+    if (!a || !a.quote) return { ok: true, state: 'unknown' };
+    if (action === 'approvalGet') return approvalGet_(a);
+    if (action === 'approvalFile') return approvalSend_(a, String(b.which));
+    if (action === 'approve') return approve_(b);
+    if (action === 'approvalFinish') { finishApprovals(); return approvalGet_(approvalByKey_(b.key)); }
+  } catch (err) {
+    console.error(action + ': ' + (err && err.stack || err));
+  }
+  return oops;
+}
+
+function approvalSignedView_(a) {
+  var r = JSON.parse(a.record);
+  return { ok: true, state: 'approved', quote: r.content, name: r.name, when: r.when, copy: !!a.copy, email: maskEmail_(r.email),
+    details: clientHasDetails_(r.content.client) ? '' : clientPageUrl_(r.content.quote) };
+}
+
+function approvalGet_(a) {
+  if (a.record) return approvalSignedView_(a);
+  if (approvalDead_(a)) return { ok: true, state: 'replaced', quote: { quote: a.quote } };
+  var c;
+  try {
+    c = approvalContent_(a);
+  } catch (err) {
+    console.log('approval ' + a.quote + ' not ready: ' + err);
+    return { ok: true, state: 'notready', quote: { quote: a.quote } };
+  }
+  return { ok: true, state: 'ready', quote: c.content, print: c.print, email: maskEmail_(approvalEmail_(a)) };
+}
+
+function approvalSend_(a, which) {
+  var link = which === 'copy' ? a.copy : which === 'pdf' ? a.pdf : which === 'drawing' ? a.drawing : '';
+  if (!link || (which !== 'copy' && !a.record && approvalDead_(a))) return { ok: false, error: 'not here' };
+  var f = approvalFileInfo_(link, true);
+  return { ok: true, type: f.type, sha: f.sha, data: Utilities.base64Encode(f.blob.getBytes()) };
+}
+
+// the client pressed Approve. saves the signature first; the PDF, filing and emails follow in finishApprovals
+function approve_(b) {
+  var name = String(b.name == null ? '' : b.name).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (b.check !== true) return { ok: false, error: 'Please tick "' + APPROVAL_CHECK + '" first.' };
+  if (name.length > 80 || !/\S\s+\S/.test(name)) return { ok: false, error: 'Please type your first and last name.' };
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var a = approvalByKey_(b.key);
+    if (a.record) return approvalSignedView_(a);
+    if (approvalDead_(a)) return approvalGet_(a);
+    var now;
+    try { now = approvalContent_(a); } catch (err) { return approvalGet_(a); }
+    if (String(b.print) !== now.print) { var fresh = approvalGet_(a); fresh.changed = true; return fresh; }
+    var email = approvalEmail_(a);
+    if (!email) {
+      email = String(b.email || '').trim().toLowerCase();
+      if (!isEmail_(email)) return { ok: false, error: 'Please add your email so we can send your signed copy.' };
+    }
+    var at = new Date();
+    var record = { content: now.content, print: now.print, name: name, email: email, at: at.toISOString(),
+      when: Utilities.formatDate(at, Session.getScriptTimeZone(), 'MMMM d, yyyy \'at\' h:mm:ss a z') };
+    // one write, so a signature is saved whole or not at all
+    a.sheet.getRange(a.row, A.signedBy, 1, 6).setValues([[/^[=+\-@]/.test(name) ? '\'' + name : name, record.when, '', '', now.print, JSON.stringify(record)]]);
+    approvalSet_(a, A.status, APPROVED);
+    SpreadsheetApp.flush();
+    soon_('finishApprovals');  // in case they close the page before it asks
+    return approvalSignedView_(approvalByKey_(b.key));
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// signed rows without their PDF or emails yet: from the page, a minute later, and hourly
+function finishApprovals() {
+  var todo = function (a) { return a.record && (!a.copy || !/client/.test(a.sent) || !/you/.test(a.sent)); };
+  if (!approvalRows_().some(todo)) { removeTrigger_('finishApprovals'); return; }
+  var lock = LockService.getScriptLock();
+  lock.waitLock(60000);
+  try {
+    approvalRows_().filter(todo).forEach(function (a) {
+      try { finishApproval_(a); } catch (err) { console.error('approval ' + a.quote + ': ' + (err && err.stack || err)); }
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function finishApproval_(a) {
+  var r = JSON.parse(a.record), c = r.content;
+  var tz = Session.getScriptTimeZone(), at = new Date(r.at);
+  var kept = [];  // the exact quote and drawing that were approved
+  [['Quote', a.pdf, c.pdf], ['Drawing', a.drawing, c.drawing]].forEach(function (f) {
+    if (!f[2]) return;
+    try {
+      var info = approvalFileInfo_(f[1], true);
+      kept.push({ label: f[0], blob: info.blob, ext: APPROVAL_TYPES[info.type], same: info.sha === f[2] });
+    } catch (err) { console.error('approval ' + c.quote + ' ' + f[0] + ': ' + err); }
+  });
+  var changed = [['Quote', c.pdf], ['Drawing', c.drawing]].filter(function (f) { return f[1] && !kept.some(function (k) { return k.label === f[0] && k.same; }); }).map(function (f) { return f[0].toLowerCase(); });
+  kept = kept.filter(function (k) { return k.same; });
+
+  if (!a.copy) {
+    var linked = ss_().getSheetByName(TAB.jobs), job = null;
+    if (linked && linked.getLastRow() > 1) linked.getRange(2, 1, linked.getLastRow() - 1, JOB_HEADERS.length).getValues().forEach(function (x) {
+      if (!job && String(x[J.quote - 1] || '').toUpperCase().split(/[,\s]+/).indexOf(c.quote) >= 0) job = jobRow_(String(x[J.job - 1]));
+    });
+    var biz = child_(DriveApp.getRootFolder(), String(getSetting_('Business name') || 'Lucky Catalog 8'));
+    var folder = job ? jobFolderFor_(job.jobs, job.row, job.name) : child_(biz, 'Quotes');
+    var taken = {}, number, n = 1;
+    documentRows_().forEach(function (d) { taken[d.number.toUpperCase()] = true; });
+    do { number = c.quote + '-OK' + (n > 1 ? n : ''); n++; } while (taken[number]);
+    var day = Utilities.formatDate(at, tz, 'yyyy-MM-dd');
+    var label = (job ? job.name : c.job).replace(/[\/\\]/g, '-');
+    var assets = brandAssets_();
+    var blob = pdfBlob_(lc8ApprovalPdf_(assets.jsPDF, assets, { number: number, date: day, content: c, name: r.name, when: r.when, print: r.print }), day + ' ' + label + ' - ' + SIGNED + '.pdf');
+    var file = folder.createFile(blob);
+    // untouched copies of all of it, in one place that never moves
+    var made = [file];
+    try {
+      var safe = child_(child_(biz, 'Approvals'), number + ' ' + c.job.replace(/[\/\\]/g, '-') + ' ' + day);
+      [{ label: SIGNED, blob: blob, ext: '.pdf' }].concat(kept).forEach(function (k) { made.push(safe.createFile(k.blob.copyBlob().setName(number + ' ' + k.label + k.ext))); });
+      documentsTab_().appendRow([number, SIGNED, day, job ? job.name : '', c.client, '', c.quote, file.getUrl(), 'Signed by ' + r.name + ' on the approval page']);
+      approvalSet_(a, A.copy, file.getUrl());
+      SpreadsheetApp.flush();
+    } catch (err) {
+      made.forEach(function (f) { try { f.setTrashed(true); } catch (e) {} });
+      throw err;
+    }
+    a.copy = file.getUrl();
+  }
+
+  var signed = DriveApp.getFileById(idFromUrl_(a.copy));
+  var files = [signed.getBlob()].concat(kept.map(function (k) { return k.blob.copyBlob().setName(c.quote + ' ' + k.label + k.ext); }));
+  var size = 0;
+  files = files.filter(function (f) { size += f.getBytes().length; return size < 20e6; });
+  var note = function (word) { a.sent = a.sent ? a.sent + ', ' + word : word; approvalSet_(a, A.sent, a.sent); SpreadsheetApp.flush(); };
+  if (!/client/.test(a.sent)) {
+    // the one email that goes to a client by itself (Brent, Dec 28 2026): their own signed copy
+    try {
+      MailApp.sendEmail({ to: r.email, name: LC8_BIZ.business_name, replyTo: LC8_BIZ.email, subject: 'Your signed copy: quote ' + c.quote + ', ' + c.job, attachments: files,
+        body: 'Hi ' + (r.name.split(' ')[0]) + ',\n\nThanks for approving quote ' + c.quote + ' for ' + c.job + ' (' + money_(c.price) + '). Your signed copy is attached' + (kept.length ? ', with the ' + kept.map(function (k) { return k.label.toLowerCase(); }).join(' and ') + ' it covers' : '') + '.\n\n' +
+          (c.deposit > 0 ? 'Next is the ' + money_(c.deposit) + (c.deposit >= c.price ? ' payment' : ' deposit') + '. The details are on your quote.\n\n' : '') +
+          'If you didn\'t approve this, please reply right away.\n\nThanks,\n' + LC8_BIZ.owner.split(' ')[0] + '\n' + LC8_BIZ.business_name + ' \u00b7 ' + LC8_BIZ.phone });
+      note('client');
+    } catch (err) {
+      console.error('approval copy to client: ' + err);
+      note('client (failed)');
+    }
+  }
+  if (!/you/.test(a.sent)) {
+    var where = folderUrl_(signed);
+    MailApp.sendEmail({ to: reportEmail_(), subject: 'Approved: ' + c.quote + ' \u00b7 ' + c.client + ' \u00b7 ' + money_(c.price), attachments: files,
+      htmlBody: '<p><b>' + escape_(r.name) + '</b> approved <b>' + escape_(c.quote) + '</b>, ' + escape_(c.job) + ', ' + money_(c.price) + ', on ' + escape_(r.when) + '.</p>' +
+        '<p>' + (/failed/.test(a.sent) ? '<b>Their copy could not be sent</b> to ' + escape_(r.email) + '. Please forward it.' : 'Their copy went to ' + escape_(r.email) + '.') + '</p>' +
+        (c.deposit > 0 ? '<p>' + (c.deposit >= c.price ? 'Payment' : 'Deposit') + ' to collect: ' + money_(c.deposit) + '. Office > Mark paid when it comes in.</p>' : '') +
+        (changed.length ? '<p><b>Heads up:</b> the ' + changed.join(' and ') + ' file changed or went missing right after they signed, so it isn\'t attached. The signed copy still has the scope, price and the file\'s fingerprint.</p>' : '') +
+        (where ? '<p><a href="' + where + '">Open the folder it\'s filed in</a></p>' : '') });
+    note('you');
+  }
+}
+
+// your private page for a Jobo quote over the limit: add the scope, then the quote, its link and the client draft get made
+function approvalScope_(b) {
+  var a = approvalByKey_(b.own, true);
+  if (!a) return { ok: true, state: 'unknown' };
+  if (a.record) return { ok: true, state: 'done', quote: { quote: a.quote, job: a.job } };
+  if (approvalDead_(a)) return { ok: true, state: 'replaced', quote: { quote: a.quote } };
+  var view = { ok: true, state: 'scope', quote: { quote: a.quote, client: a.client, job: a.job, price: a.price, deposit: a.deposit, scope: a.scope } };
+  if (b.scope === undefined) return view;
+  var scope = String(b.scope).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
+  if (!scope) return { ok: false, error: 'Add at least one line.' };
+  if (scope.length > 3000) return { ok: false, error: 'That\'s over 3,000 characters. Please trim it.' };
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    a = approvalByKey_(b.own, true);
+    if (a.record) return { ok: true, state: 'done', quote: { quote: a.quote, job: a.job } };
+    var doc = approvalDoc_(a);
+    if (!doc) return { ok: false, error: a.quote + ' is not on the Documents tab.' };
+    var old = DriveApp.getFileById(idFromUrl_(a.pdf));
+    var date = asDate_(doc.date) || new Date();
+    var pct = a.deposit > 0 ? Math.round(a.deposit / a.price * 100) : 0;
+    var blob = quotePdf_({ number: a.quote, date: Utilities.formatDate(date, Session.getScriptTimeZone(), 'yyyy-MM-dd'), client: a.client, title: a.job, price: a.price, pct: pct, deposit: a.deposit, scope: scope, approve: a.link }, old.getName());
+    var file = old.getParents().next().createFile(blob);
+    // link the new PDF everywhere before the one without a scope goes to the trash
+    documentsTab_().getRange(doc.row, D.link).setValue(file.getUrl());
+    a.sheet.getRange(a.row, A.scope, 1, 2).setValues([[/^[=+\-@']/.test(scope) ? '\'' + scope : scope, file.getUrl()]]);
+    approvalSet_(a, A.status, READY);
+    SpreadsheetApp.flush();
+    old.setTrashed(true);
+    docDraft_({ kind: 'Quote', number: a.quote, title: a.job, client: a.client, to: approvalEmail_(a), amount: a.price, deposit: a.deposit, depositPct: pct, blob: blob, url: file.getUrl(), folder: 'Quotes', approve: a.link,
+      note: a.scope ? 'You changed the scope, so this draft replaces the earlier one. Delete the old draft in Gmail.' : 'The client approves it on their private page. You both get a signed copy.' });
+    view.saved = true;
+    view.quote.scope = scope;
+    return view;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// a Jobo quote over the limit: its row, and the email that asks you for the scope
+function startApproval_(q) {
+  var link = approvalUrl_(approvalKey_()), own = approvalUrl_(approvalKey_(), true);
+  var row = [];
+  for (var i = 0; i < APPROVAL_HEADERS.length; i++) row.push('');
+  row[A.link - 1] = link; row[A.status - 1] = NEEDS_SCOPE; row[A.quote - 1] = q.number; row[A.client - 1] = q.client; row[A.email - 1] = q.to;
+  row[A.job - 1] = q.title; row[A.price - 1] = q.price; row[A.deposit - 1] = q.deposit || ''; row[A.pdf - 1] = q.url; row[A.own - 1] = own;
+  approvalsTab_().appendRow(row);
+  SpreadsheetApp.flush();
+  MailApp.sendEmail({ to: reportEmail_(), subject: 'Add the scope: ' + q.number + ' \u00b7 ' + q.client + ' \u00b7 ' + money_(q.price),
+    htmlBody: '<p><b>' + escape_(q.number) + '</b> \u00b7 ' + escape_(q.title) + ' \u00b7 ' + money_(q.price) + '</p>' +
+      '<p>It\'s over ' + money_(approvalOver_()) + ', so the client approves it on their private page. Add what\'s included first, then the finished quote and the client draft get made.</p>' +
+      '<p><a href="' + own + '"><b>Add the scope</b></a></p><p style="color:#666">That link is only for you. Don\'t forward it. Nothing was sent to the client.</p>' });
+}
+
+// hourly: more spare links, leftovers, status of the rows Quoto filled in, and one email per row that can't be approved
+function approvalChecks_() {
+  if (!getSetting_('Approval page')) return;
+  finishApprovals();
+  var told = doneSet_('approvalProblems');
+  approvalRows_().forEach(function (a) {
+    if (!a.quote || a.record || a.status === REPLACED || a.status === NEEDS_SCOPE) return;
+    var why = '';
+    try { if (!approvalDead_(a)) approvalContent_(a); } catch (err) { why = String(err && err.message || err); }
+    var status = why ? 'Problem: ' + why : READY;
+    if (a.status !== status) approvalSet_(a, A.status, status);
+    var id = approvalKeyOf_(a.link).toUpperCase() + ' ' + why.toUpperCase();
+    if (!why || told[id]) return;
+    MailApp.sendEmail({ to: reportEmail_(), subject: 'Approval page not ready: ' + a.quote, htmlBody: '<p>The approval link for <b>' + escape_(a.quote) + '</b>' + (a.client ? ' (' + escape_(a.client) + ')' : '') +
+      ' can\'t be used yet: ' + escape_(why) + '. Fix it on the Approvals tab, or ask Quoto to. Until then the client sees "not ready yet".</p>' });
+    markDone_('approvalProblems', id);
+  });
+  ensureSpareLinks_();
 }
 
 // ---------- overdue nudge ----------
@@ -2987,9 +3417,10 @@ function docDraft_(d) {
   var subject, msg;
   if (d.kind === 'Quote') {
     subject = 'Quote ' + d.number + ': ' + d.title;
-    msg = 'Attached is quote ' + d.number + ' for ' + d.title + ' (' + money_(d.amount) + '). Let me know if you have any questions, or if you\'d like to go ahead.\n\n';
+    msg = 'Attached is quote ' + d.number + ' for ' + d.title + ' (' + money_(d.amount) + '). Let me know if you have any questions' + (d.approve ? '' : ', or if you\'d like to go ahead') + '.\n\n';
+    if (d.approve) msg += 'When it all looks right, please approve it here: ' + d.approve + '\nIt takes a minute, and you\'ll get a signed copy by email. This link is private to you.\n\n';
     var formUrl = clientPageUrl_(d.number) || String(getSetting_('Client form') || '');
-    if (formUrl && !clientHasDetails_(d.client)) msg += 'If you\'d like to go ahead, please add your contact and billing details here so the invoice and receipts reach you: ' + formUrl + '\n\n';
+    if (!d.approve && formUrl && !clientHasDetails_(d.client)) msg += 'If you\'d like to go ahead, please add your contact and billing details here so the invoice and receipts reach you: ' + formUrl + '\n\n';
     if (d.deposit) {
       var dpay = payInstructions_(settingsMap_(), d.deposit);
       msg += (d.depositPct === 100 ? 'Payment in full required: ' : d.depositPct + '% deposit required: ') + money_(d.deposit) + '.\n\n' + (dpay ? 'How to pay:\n' + dpay + '\n\n' : '');
@@ -3283,6 +3714,9 @@ function dailyDrafts_(force) {
   documentRows_().forEach(function (d) {
     if (d.type !== 'quote' || !d.number || d.job || taken[d.number.toUpperCase()] || followed[d.number.toUpperCase()]) return;
     if (/declin|lost|dead|cancel|accepted/i.test(d.notes)) return;
+    // already approved, or still waiting for its scope (so the client never got it)
+    var ap = approvalOfQuote_(d.number);
+    if (ap && (ap.record || ap.status === NEEDS_SCOPE)) return;
     var date = asDate_(d.date);
     // older quotes than a month are left alone
     if (!date || (now - date) / 86400000 < after || (now - date) / 86400000 > 30) return;
@@ -3296,12 +3730,14 @@ function dailyDrafts_(force) {
 function quoteFollowUp_(d, to) {
   var first = String(d.client || '').split(/\s+/)[0] || 'there';
   var title = quoteTitle_(d.notes) || 'the work';
+  var ap = approvalOfQuote_(d.number);
   var sent = asDate_(d.date);
   var when = sent ? Utilities.formatDate(sent, Session.getScriptTimeZone(), 'MMMM d') : '';
   var owner = String(LC8_BIZ.owner || '').split(' ')[0] || '';
   var body = 'Hi ' + first + ',\n\n' +
     'Just following up on the quote I sent' + (when ? ' on ' + when : '') + ' for ' + title + ' (' + money_(d.amount) + ', ' + d.number + '). ' +
     'I\'ve attached it again. Happy to answer any questions or adjust anything, and I can get it on the schedule whenever you\'re ready.\n\n' +
+    (ap && ap.status === READY ? 'You can approve it here: ' + ap.link + '\n\n' : '') +
     'Thanks,\n' + owner + '\n' + LC8_BIZ.business_name + ' · ' + LC8_BIZ.phone;
   var files = [];
   var id = idFromUrl_(d.link);
