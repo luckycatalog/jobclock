@@ -72,6 +72,7 @@ footer a{display:inline-block;padding:5px 0}
   function show(v) {
     if (v.state === 'unknown') return stop('This link doesn\'t work.', 'Please open it again from your email, or get in touch below.');
     if (v.state === 'closed') return stop('Nothing to pay here.', 'This one is closed. If that looks wrong, get in touch below.');
+    if (v.state === 'unsigned') return stop('Sign first.', 'This quote needs your approval before any payment. The link is in your quote email. Can\'t find it? Get in touch below.');
     if (v.state === 'paid') return stop('Paid.', esc(v.label) + (v.job ? ', ' + esc(v.job) : '') + ', ' + usd(v.amount) + '. Thank you!');
     var z = v.zelle, n = v.venmo, plain = z ? Number(z.amount).toFixed(2) : '';
     main.innerHTML = '<div class="hero"><p class="grey">' + esc(v.label) + '</p><h1>' + esc(v.job) + '</h1></div>' +
