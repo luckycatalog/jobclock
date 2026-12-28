@@ -4006,6 +4006,23 @@ function addMiles_(list) {
   return got;
 }
 
+// jobs with "Friend job" in their Notes (Jobs tab): kept in full everywhere, but not business,
+// so the monthly summary, the quarterly set-aside and the year-end packet count neither their income nor their costs
+function friendJobs_() {
+  var out = {};
+  var jobs = ss_().getSheetByName(TAB.jobs);
+  if (jobs && jobs.getLastRow() > 1) jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues().forEach(function (r) {
+    if (/\bfriend job\b/i.test(String(r[J.notes - 1]))) out[String(r[J.job - 1]).trim().toLowerCase()] = true;
+  });
+  return out;
+}
+
+// for .filter(): rows of documentRows_ / receiptRows_ / mileageRows_ that are business
+function businessOnly_() {
+  var friends = friendJobs_();
+  return function (x) { return !friends[String(x.job).trim().toLowerCase()]; };
+}
+
 function mileageRows_() {
   var sheet = ss_().getSheetByName(TAB.mileage);
   if (!sheet || sheet.getLastRow() < 2) return [];
@@ -4095,17 +4112,18 @@ function monthlySummary() {
   var key = function (v) { var d = asDate_(v); return d ? Utilities.formatDate(d, tz, 'yyyy-MM') : ''; };
   var m = {};
   var at = function (k) { return m[k] = m[k] || { invoiced: 0, paid: 0, materials: 0, miles: 0, closed: 0 }; };
-  documentRows_().forEach(function (d) {
+  var business = businessOnly_();
+  documentRows_().filter(business).forEach(function (d) {
     var k = key(d.date);
     if (!k) return;
     if (d.type === 'invoice') at(k).invoiced += d.amount;
     if (d.type === 'receipt') at(k).paid += d.amount;
   });
-  receiptRows_().forEach(function (r) { var k = key(r.date); if (k) at(k).materials += r.amount; });
-  mileageRows_().forEach(function (r) { var k = key(r.date); if (k) at(k).miles += r.miles; });
+  receiptRows_().filter(business).forEach(function (r) { var k = key(r.date); if (k) at(k).materials += r.amount; });
+  mileageRows_().filter(business).forEach(function (r) { var k = key(r.date); if (k) at(k).miles += r.miles; });
   var jobs = ss_().getSheetByName(TAB.jobs);
   if (jobs.getLastRow() > 1) jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues().forEach(function (r) {
-    if (isClosed_(r[J.status - 1])) { var k = key(r[J.completed - 1]); if (k) at(k).closed++; }
+    if (isClosed_(r[J.status - 1]) && business({ job: r[J.job - 1] })) { var k = key(r[J.completed - 1]); if (k) at(k).closed++; }
   });
   var rate = Number(getSetting_('Mileage rate')) || 0.725;
   var now = new Date();
@@ -4199,7 +4217,8 @@ function taxFolder_(year) {
 // income (client payments by receipt date), payment fees (Venmo), materials, miles in [start, end)
 function taxNumbers_(start, end) {
   var inRange = function (v) { var d = asDate_(v); return d && d >= start && d < end; };
-  var docs = documentRows_();
+  var business = businessOnly_();
+  var docs = documentRows_().filter(business);
   var invAmount = {};
   docs.forEach(function (d) { if (d.type === 'invoice') invAmount[d.number.toUpperCase()] = d.amount; });
   var out = { income: 0, fees: 0, invoiced: 0, materials: 0, miles: 0, mileage: 0, payments: [], invoices: [], receipts: [], trips: [] };
@@ -4215,8 +4234,8 @@ function taxNumbers_(start, end) {
       }
     }
   });
-  receiptRows_().forEach(function (r) { if (inRange(r.date)) { out.materials += r.amount; out.receipts.push(r); } });
-  mileageRows_().forEach(function (r) { if (inRange(r.date)) { out.miles += r.miles; out.trips.push(r); } });
+  receiptRows_().filter(business).forEach(function (r) { if (inRange(r.date)) { out.materials += r.amount; out.receipts.push(r); } });
+  mileageRows_().filter(business).forEach(function (r) { if (inRange(r.date)) { out.miles += r.miles; out.trips.push(r); } });
   out.mileage = out.miles * (Number(getSetting_('Mileage rate')) || 0.725);
   out.net = out.income - out.fees - out.materials - out.mileage;
   return out;
@@ -4327,10 +4346,11 @@ function yearEndPdf_(year, save) {
   n.receipts.forEach(function (r) { var k = r.job || 'Shop'; byJob[k] = (byJob[k] || 0) + r.amount; });
   var noReceipt = n.receipts.filter(function (r) { return /no receipt/i.test(r.photo + ' ' + r.notes); }).length;
   var jobsDone = 0;
+  var business = businessOnly_();
   var jobs = ss_().getSheetByName(TAB.jobs);
   if (jobs && jobs.getLastRow() > 1) jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues().forEach(function (r) {
     var d = asDate_(r[J.completed - 1]);
-    if (d && d >= start && d < end) jobsDone++;
+    if (d && d >= start && d < end && business({ job: r[J.job - 1] })) jobsDone++;
   });
   var spec = {
     kicker: partial ? 'YEAR TO DATE  \u00b7  ' + niceDay_(now).toUpperCase() : 'FOR YOUR ACCOUNTANT',
