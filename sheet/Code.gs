@@ -2520,7 +2520,20 @@ function detailsNote_(client, quote, when) {
   };
 }
 
-// a plain email body as HTML, with each note's box (detailsNote_, payNote_) where its text is. '' when no note has a box
+// the approval link in a quote email, as a box with a button: { text, html } like detailsNote_
+function approveNote_(url) {
+  var intro = 'When it all looks right, please approve it here:', line = 'It takes a minute, and you\'ll get a signed copy by email. This link is private to you.';
+  return {
+    text: intro + ' ' + url + '\n' + line + '\n\n',
+    html: '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:4px 0 20px"><tr><td style="border:2px solid #111;padding:16px 18px;color:#111">' +
+      '<div style="margin-bottom:12px">' + escape_(intro) + '</div>' +
+      '<a href="' + escape_(url) + '" style="display:inline-block;background:#111;color:#fff;font-size:17px;font-weight:bold;text-decoration:none;padding:14px 26px">Review and approve</a>' +
+      '<div style="margin-top:12px">' + escape_(line) + '</div>' +
+      '<div style="margin-top:12px;font-size:13px;color:#555">Button not working? Open this link:<br><a href="' + escape_(url) + '" style="color:#555;word-break:break-all">' + escape_(url) + '</a></div></td></tr></table>'
+  };
+}
+
+// a plain email body as HTML, with each note's box (approveNote_, detailsNote_, payNote_) where its text is. '' when no note has a box
 function emailHtml_(body, notes) {
   notes = [].concat(notes).filter(function (n) { return n && n.html && body.indexOf(n.text) >= 0; });
   if (!notes.length) return '';
@@ -3633,11 +3646,14 @@ function docDraft_(d) {
   var first = String(d.client || '').split(/\s+/)[0] || 'there';
   var owner = String(LC8_BIZ.owner || '').split(' ')[0] || '';
   var sign = 'Thanks,\n' + owner + '\n' + LC8_BIZ.business_name + ' · ' + LC8_BIZ.phone;
-  var subject, msg, ask = null, payBox = null;
+  var subject, msg, approve = null, ask = null, payBox = null;
   if (d.kind === 'Quote') {
     subject = 'Quote ' + d.number + ': ' + d.title;
     msg = 'Attached is quote ' + d.number + ' for ' + d.title + ' (' + money_(d.amount) + '). Let me know if you have any questions' + (d.approve ? '' : ', or if you\'d like to go ahead') + '.\n\n';
-    if (d.approve) msg += 'When it all looks right, please approve it here: ' + d.approve + '\nIt takes a minute, and you\'ll get a signed copy by email. This link is private to you.\n\n';
+    if (d.approve) {
+      approve = approveNote_(d.approve);
+      msg += approve.text;
+    }
     ask = detailsNote_(d.client, d.number, d.approve ? 'approve' : d.deposit ? 'go pay' : 'go');
     if (ask) msg += ask.text;
     if (d.deposit) {
@@ -3657,7 +3673,7 @@ function docDraft_(d) {
     (d.folder ? ' · filed to ' + (d.url && folderUrl_(d.url) ? '<a href="' + folderUrl_(d.url) + '">' + escape_(d.folder) + '</a>' : escape_(d.folder)) : '') + '</p>' +
     (d.note ? '<p><i>' + escape_(d.note) + '</i></p>' : '') + '<p>The PDF is attached so you can check it first.</p>';
   try {
-    makeDraft_(d.to || '', subject, body, [d.blob], d.number + ' · ' + (d.client || d.title) + ' · ' + money_(d.amount), { subject: d.kind + ' ready', html: html, attach: true, htmlBody: emailHtml_(body, [ask, payBox]) });
+    makeDraft_(d.to || '', subject, body, [d.blob], d.number + ' · ' + (d.client || d.title) + ' · ' + money_(d.amount), { subject: d.kind + ' ready', html: html, attach: true, htmlBody: emailHtml_(body, [approve, ask, payBox]) });
   } catch (err) {
     // no draft (bad address, Gmail down): still send you the PDF
     MailApp.sendEmail({ to: reportEmail_(), subject: d.kind + ' ready (no draft): ' + d.title + ' ' + d.number,
