@@ -14,6 +14,8 @@
  *     (hourly), with a short email to you; so is an email that says "Scope and quote approved"; if the job is unclear it asks you by email and files it from your reply
  *   - quotes over $1,000: the client approves on a private web page (web/approve) and signs by typing their name; the signed PDF is filed
  *     with the job and emailed to them and to you (Approvals tab)
+ *   - Quoto's quote drafts: Claude's Gmail tool turns their links into Google redirects; every minute new ones get
+ *     their direct links back, and a review copy is emailed to you (never sent to a client)
  *   - renames: rename a job on Jobo or in the Job column; Log, Receipts, Documents and the folder follow
  *   - Jobo Office also: Mark paid (branded client receipt), New quote (branded quote), Overdue (Gmail reminder
  *     draft to the client, never sent), Job file (branded private PDF), Close a job; Add material on a job
@@ -889,6 +891,7 @@ function hourly() {
   try { syncClosedFolders_(); } catch (err) { console.error('closed folders: ' + err); }
   try { makeClosedJobFiles(); } catch (err) { console.error('closed job files: ' + err); }
   try { ensureMonthlyTrigger_(); } catch (err) { console.error('monthly trigger: ' + err); }
+  try { ensureDraftLinksTrigger_(); } catch (err) { console.error('draft links trigger: ' + err); }
   try { dailyDrafts_(); } catch (err) { console.error('daily drafts: ' + err); }
   try { makeRequestedInvoices_(); } catch (err) { console.error('invoices: ' + err); }
   try { checkReceiptEmails(); } catch (err) { console.error('receipt emails: ' + err); }
@@ -3684,6 +3687,107 @@ function testOverdueDraft() {
   var d = new Date();
   d.setDate(d.getDate() - 21);
   reminderDraft_({ number: 'LC8-SAMPLE', job: 'Sample job', amount: 1, date: d, link: '' }, reportEmail_(), 'Sample Client');
+}
+
+// ---------- direct links in Quoto's drafts ----------
+
+// Claude's Gmail tool, which Quoto writes its quote drafts with, turns every link into a google.com/url redirect that
+// stops the client at a "Redirect Notice". Every minute this looks at new drafts with a quote number in the subject and
+// puts the real links back. To, wording and attachments stay as they are. It never sends to a client: the only email
+// it makes is the review copy (or a note that it failed) to this Gmail account itself.
+var WRAPPED_LINK = /https?:\/\/(?:www\.)?google\.com\/url\?([^\s"'<>]*[^\s"'<>.,;:!)\]])/gi;
+
+function directLinks_(text, html) {
+  return String(text || '').replace(WRAPPED_LINK, function (all, query) {
+    var q = query.split(/&amp;|&/).filter(function (p) { return /^q=/.test(p); })[0];
+    var url = '';
+    try { url = decodeURIComponent(q.slice(2)); } catch (err) {}
+    if (!/^(https?:\/\/|mailto:|tel:)[^\s"'<>]+$/i.test(url)) return all;
+    return html ? escape_(url) : url;
+  });
+}
+
+function hasWrappedLink_(text) {
+  return directLinks_(text) !== String(text || '');
+}
+
+function fixDraftLinks() {
+  // Gmail and trigger time are limited per day, so it rests at night
+  var hour = Number(Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'H'));
+  if (hour >= 2 && hour < 6) return;
+  var lock = LockService.getUserLock();
+  if (!lock.tryLock(1000)) return;
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var before = props.getProperty('draftsSeen') || '', seen = {};
+    before.split(',').forEach(function (id) { seen[id] = true; });
+    var drafts = GmailApp.getDrafts();
+    // a draft gets a new message id each time it changes, so an edited one is looked at again.
+    // written down before the work: a draft that fails is reported once, not every minute
+    var ids = drafts.map(function (d) { return d.getMessageId(); }).slice(0, 400).join(',');
+    if (ids !== before) props.setProperty('draftsSeen', ids);
+    drafts.forEach(function (d) {
+      if (seen[d.getMessageId()]) return;
+      var subject = '';
+      try {
+        var msg = d.getMessage();
+        subject = msg.getSubject();
+        if (!/\bLC8-Q\d+/i.test(subject) || !hasWrappedLink_(msg.getBody())) return;
+        fixDraft_(d, msg, function (id) { props.setProperty('draftsSeen', props.getProperty('draftsSeen') + ',' + id); });
+      } catch (err) {
+        console.error('draft links ' + subject + ': ' + (err && err.stack || err));
+        if (subject) MailApp.sendEmail({ to: Session.getEffectiveUser().getEmail(), subject: 'LINKS NOT FIXED: ' + subject,
+          htmlBody: '<p>The links in this draft could not be made direct: ' + escape_(String(err && err.message || err)) + '</p><p>Please check the draft before you send it. Nothing was sent to the client.</p>' });
+      }
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// mark(id): remembers the rewritten draft, so one that still fails a check below isn't tried and reported every minute
+function fixDraft_(draft, msg, mark) {
+  var subject = msg.getSubject(), to = msg.getTo(), html = msg.getBody();
+  if (!to) throw new Error('the draft has no To address');
+  if (/\bcid:/i.test(html)) throw new Error('it has a picture inside the text');
+  var files = msg.getAttachments(), names = files.map(function (f) { return f.getName(); }).join(', ');
+  var from = /^\s*"?([^"<@]+?)"?\s*</.exec(msg.getFrom() || '');
+  var body = directLinks_(msg.getPlainBody()), fixed = directLinks_(html, true);
+  var options = { htmlBody: fixed, attachments: files, name: from ? from[1] : LC8_BIZ.business_name };
+  if (msg.getCc()) options.cc = msg.getCc();
+  if (msg.getBcc()) options.bcc = msg.getBcc();
+  var same = function (m) { return emailsIn_(m.getTo()) === emailsIn_(to) && emailsIn_(m.getCc()) === emailsIn_(options.cc) && emailsIn_(m.getBcc()) === emailsIn_(options.bcc); };
+
+  // a reply to a client's email has to stay in that conversation, and update() would take it out
+  var earlier = msg.getThread().getMessages().filter(function (m) { return !m.isDraft(); }).pop(), done = null;
+  if (earlier) {
+    options.subject = subject;
+    done = earlier.createDraftReply(body, options);
+    if (same(done.getMessage())) draft.deleteDraft();
+    else { done.deleteDraft(); done = null; }
+    delete options.subject;
+  }
+  if (!done) done = draft.update(to, subject, body, options);
+
+  var now = done.getMessage();
+  mark(now.getId());
+  if (!same(now)) throw new Error('the To line changed');
+  if (hasWrappedLink_(now.getBody())) throw new Error('Gmail kept the redirect links');
+  if (now.getAttachments().map(function (f) { return f.getName(); }).join(', ') !== names) throw new Error('the attachments changed');
+
+  var note = 'Review copy for Brent. Not sent to the client. The real one is in your Gmail drafts.\nTo: ' + to + (options.cc ? '\nCc: ' + options.cc : '') + (options.bcc ? '\nBcc: ' + options.bcc : '') + '\nAttached: ' + (names || 'nothing');
+  MailApp.sendEmail({ to: Session.getEffectiveUser().getEmail(), name: LC8_BIZ.business_name, subject: 'REVIEW COPY: ' + subject, attachments: files,
+    body: note + '\n\n' + body, htmlBody: '<p style="color:#666">' + escape_(note).replace(/\n/g, '<br>') + '</p><hr>' + fixed });
+}
+
+// just the addresses, so "Dana <d@x.com>" and "d@x.com" count as the same
+function emailsIn_(line) {
+  return (String(line || '').toLowerCase().match(/[^\s<>,;"']+@[^\s<>,;"']+/g) || []).sort().join(',');
+}
+
+function ensureDraftLinksTrigger_() {
+  var has = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'fixDraftLinks'; });
+  if (!has) ScriptApp.newTrigger('fixDraftLinks').timeBased().everyMinutes(1).create();
 }
 
 // ---------- materials logged on Jobo ----------
