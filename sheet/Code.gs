@@ -873,6 +873,7 @@ function onEdit(e) {
 function hourly() {
   removeTrigger_('mondayInvoices');
   try { ensureSettings_(); } catch (err) { console.error('settings: ' + err); }
+  try { ensurePayLinks_(); } catch (err) { console.error('pay links: ' + err); }
   try { syncClients_(); } catch (err) { console.error('clients: ' + err); }
   try { ensureClientForm_(); } catch (err) { console.error('client form: ' + err); }
   // before clientEmailsFromReplies_, so an approval from a new address is still seen as new
@@ -2873,12 +2874,37 @@ function zelleAddress_(v) {
   return m ? m[0].trim() : String(v).trim();
 }
 
+// Pay links tab: the deposit link for each coming quote number, made ahead of time. Quoto makes its own quotes and
+// can't run this script, so it looks its number up here. Nothing to claim: a link works once its quote is on Documents
+var PAY_LINKS_AHEAD = 20;
+
+function ensurePayLinks_() {
+  if (!getSetting_('Pay page')) return;
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var settings = settingsMap_(), prefix = String(settings['Quote prefix'] || 'LC8-Q');
+    var next = Number(settings['Next quote number']) || 1001;
+    var sheet = tab_('Pay links', ['Quote', 'Deposit pay link (quotes of $1,000 or less)']);
+    var have = {};
+    if (sheet.getLastRow() > 1) sheet.getRange(2, 1, sheet.getLastRow() - 1, 1).getValues().forEach(function (r) { have[String(r[0]).trim().toUpperCase()] = true; });
+    var rows = [];
+    for (var n = Math.max(1001, next - 5); n < next + PAY_LINKS_AHEAD; n++) {
+      if (!have[(prefix + n).toUpperCase()]) rows.push([prefix + n, payUrl_(prefix + n + '-D')]);
+    }
+    if (rows.length) sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, 2).setValues(rows);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 // Venmo opens with who, how much and what for filled in
 function venmoLink_(handle, amount, note) {
   return 'https://venmo.com/' + encodeURIComponent(venmoHandle_(handle)) + '?txn=pay&amount=' + Number(amount).toFixed(2) + '&note=' + encodeURIComponent(note);
 }
 
-// what a number is for and what's owed on it: { label, job, amount, paid }, or null when there's nothing to pay
+// what a number is for and what's owed on it: { label, job, amount, paid }, or null when there's nothing to pay.
+// unsigned: true = a quote over the approval limit that isn't signed yet, so it can't be paid
 function payable_(number) {
   number = String(number || '').toUpperCase();
   // the $1 sample from testClientDraft, to try the page on a phone
@@ -2893,8 +2919,11 @@ function payable_(number) {
   var m = d && !/declin|lost|dead|cancel/i.test(d.notes) && /(\d+)% deposit \$([\d,]+(?:\.\d+)?)/.exec(d.notes);
   var amount = m ? Number(m[2].replace(/,/g, '')) || 0 : 0;
   // signed online with a deposit that isn't in the quote's Notes: what they signed counts
-  var signed = d && !m && !/declin|lost|dead|cancel/i.test(d.notes) ? approvalOfQuote_(quote) : null;
-  if (signed && signed.record) amount = signed.deposit;
+  var over = d && d.amount > approvalOver_();
+  var approval = d && (over || !m) && !/declin|lost|dead|cancel/i.test(d.notes) ? approvalOfQuote_(quote) : null;
+  var signed = !!(approval && approval.record);
+  if (signed && !m) amount = approval.deposit;
+  if (over && !signed && amount > 0) return { unsigned: true };
   return amount > 0 ? { label: (m && m[1] === '100' ? 'Payment for quote ' : 'Deposit for quote ') + quote, job: d.job || quoteTitle_(d.notes), amount: amount, paid: false } : null;
 }
 
@@ -2904,6 +2933,7 @@ function payGet_(b) {
     if (!m || payCode_(m[1]) !== m[2]) return { ok: true, state: 'unknown' };
     var p = payable_(m[1]);
     if (!p) return { ok: true, state: 'closed' };
+    if (p.unsigned) return { ok: true, state: 'unsigned' };
     var out = { ok: true, state: p.paid ? 'paid' : 'due', label: p.label, job: p.job, amount: p.amount };
     if (p.paid) return out;
     var settings = settingsMap_();

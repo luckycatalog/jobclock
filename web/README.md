@@ -9,3 +9,4 @@ Plain pages published next to the Jobo catalog on GitHub Pages (the publish work
 - pay/: how to pay one invoice or quote deposit, https://luckycatalog.github.io/jobclock/pay/#<number>-<code>. The code is made by the sheet's script
   from a secret only it has (Script Property "paySecret"), so a link can't be guessed from an invoice number. It posts to the sheet's web app
   (action payGet), which answers with the amount, the Venmo link, the Zelle details and whether it's paid. No payment details live in this repo.
+  The sheet's Pay links tab lists the deposit links for coming quote numbers, for quotes made outside this script.
