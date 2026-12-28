@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>lucky catalog 8 · pay</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Archivo:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--ink:#111;--grey:#6b6b6b;--rule:#d6d6d6;--yellow:#ffc400}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#fff;color:var(--ink);font:400 17px/1.45 Archivo,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+h1,h2,.b{font-family:"Archivo Black","Arial Black",sans-serif;font-weight:400;margin:0}
+p{margin:0}a{color:inherit}
+main{max-width:480px;margin:0 auto;padding:28px 24px 56px}
+header{text-align:center}
+header img{width:92px;height:auto;display:block;margin:0 auto 8px}
+.brand{font-size:18px}.grey{color:var(--grey);font-size:15px}
+.hero{border-top:2px solid var(--ink);margin-top:20px;padding-top:22px}
+h1{font-size:clamp(24px,7vw,32px);line-height:1.1;margin:4px 0 0;overflow-wrap:anywhere}
+section{border-top:1px solid var(--rule);margin-top:24px;padding-top:22px}
+.row{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:12px}
+h2{font-size:21px}.row .b{font-size:24px}
+.go{display:block;width:100%;font:400 19px/1.2 "Archivo Black","Arial Black",sans-serif;background:var(--ink);color:#fff;border:2px solid var(--ink);padding:18px 12px;text-align:center;text-decoration:none;cursor:pointer}
+.go:hover{background:#fff;color:var(--ink)}
+.say{font-size:15px;margin-top:10px}
+.copy{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--rule);padding:7px 0}
+.copy span{overflow-wrap:anywhere;font-weight:500}
+.copy small{display:block;font-weight:400;font-size:13px;color:var(--grey)}
+.copy button{flex:none;min-width:84px;min-height:44px;font:600 15px Archivo,Arial,sans-serif;border:2px solid var(--ink);background:#fff;color:var(--ink);border-radius:0;cursor:pointer}
+.copy button.ok{background:var(--yellow)}
+.hand{margin-top:12px}
+.state{text-align:center;padding:30px 0 6px}.state h1{font-size:clamp(36px,10vw,48px);margin-bottom:10px}
+.wait{text-align:center;color:var(--grey);padding:48px 0}
+:focus-visible{outline:3px solid var(--yellow);outline-offset:3px;box-shadow:0 0 0 1.5px var(--ink)}
+footer{margin-top:32px;padding-top:20px;border-top:2px solid var(--ink);text-align:center;font-size:15px}
+footer a{display:inline-block;padding:5px 0}
+</style>
+</head>
+<body>
+<main>
+<header><img src="../approve/mascot.png" width="92" height="86" alt="Lucky Catalog 8 star"><p class="b brand">lucky catalog 8</p></header>
+<div id="main"><p class="wait" role="status">Getting your invoice…</p></div>
+<footer><p>Question? Brent Layson</p><p><a href="tel:+19295494455">929-549-4455</a></p><p><a href="mailto:luckycatalog8@gmail.com">luckycatalog8@gmail.com</a></p></footer>
+</main>
+<script>
+(function () {
+  // the Job Clock sheet's web app. The code in this link only opens this one invoice.
+  var ENDPOINT = 'https://script.google.com/macros/s/AKfycbynSxC4zX6tLLZFsfx5xuCRJA325yt-4xPzak7QV3J29b4LDSen-fkbcPpH9l9m0agV/exec';
+  var main = document.getElementById('main');
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
+  function usd(n) { return '$' + Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function safe(url, host) { return String(url).indexOf(host) === 0 ? esc(url) : '#'; }
+  function stop(title, text) { main.innerHTML = '<div class="state"><h1>' + esc(title) + '</h1><p>' + text + '</p></div>'; }
+
+  // copied before anything opens, so it also works when the tap leaves this page
+  function copy(text) {
+    var t = document.createElement('textarea'), ok = false;
+    t.value = text; t.readOnly = true; t.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px';
+    document.body.appendChild(t); t.select(); t.setSelectionRange(0, text.length);
+    try { ok = document.execCommand('copy'); } catch (e) {}
+    t.remove();
+    if (ok) return Promise.resolve(true);
+    return navigator.clipboard ? navigator.clipboard.writeText(text).then(function () { return true; }, function () { return false; }) : Promise.resolve(false);
+  }
+  function line(what, value, copied) {
+    return '<div class="copy"><span><small>' + what + '</small>' + esc(value) + '</span><button type="button" data-copy="' + esc(copied || value) + '" aria-label="Copy ' + what.toLowerCase() + '">Copy</button></div>';
+  }
+
+  function show(v) {
+    if (v.state === 'unknown') return stop('This link doesn\'t work.', 'Please open it again from your email, or get in touch below.');
+    if (v.state === 'closed') return stop('Nothing to pay here.', 'This one is closed. If that looks wrong, get in touch below.');
+    if (v.state === 'paid') return stop('Paid.', esc(v.label) + (v.job ? ', ' + esc(v.job) : '') + ', ' + usd(v.amount) + '. Thank you!');
+    var z = v.zelle, n = v.venmo, plain = z ? Number(z.amount).toFixed(2) : '';
+    main.innerHTML = '<div class="hero"><p class="grey">' + esc(v.label) + '</p><h1>' + esc(v.job) + '</h1></div>' +
+      (z ? '<section><div class="row"><h2>Zelle</h2><span class="b">' + usd(z.amount) + '</span></div>' +
+        '<a class="go" id="zelle" href="' + safe(z.url, 'https://enroll.zellepay.com/') + '" target="_blank" rel="noopener">Pay with Zelle</a>' +
+        '<p class="say" id="zsay" role="status">Pick your bank and its app opens with my details in. Type or paste <b>' + plain + '</b> as the amount.</p>' +
+        '<div class="hand">' + line('Zelle to (' + esc(z.name) + ')', z.to) + line('Amount', usd(z.amount), plain) + line('Memo', v.label) + '</div></section>' : '') +
+      (n ? '<section><div class="row"><h2>Venmo</h2><span class="b">' + usd(n.amount) + '</span></div>' +
+        '<a class="go" href="' + safe(n.url, 'https://venmo.com/') + '" target="_blank" rel="noopener">Pay with Venmo</a>' +
+        '<p class="say">Opens Venmo to ' + esc(n.to) + ' with everything filled in. Includes Venmo\'s ' + esc(n.fee) + ' fee.</p></section>' : '') +
+      (v.extra ? '<section><p>' + esc(v.extra).replace(/\n/g, '<br>') + '</p></section>' : '');
+    main.querySelectorAll('[data-copy]').forEach(function (b) {
+      b.onclick = function () {
+        copy(b.getAttribute('data-copy')).then(function (ok) {
+          b.textContent = ok ? 'Copied' : 'Hold to copy'; b.classList.toggle('ok', ok);
+          setTimeout(function () { b.textContent = 'Copy'; b.classList.remove('ok'); }, 2500);
+        });
+      };
+    });
+    if (z) document.getElementById('zelle').addEventListener('click', function () {
+      copy(plain).then(function (ok) { if (ok) document.getElementById('zsay').innerHTML = '<b>' + plain + ' is copied.</b> Pick your bank, then paste it as the amount.'; });
+    });
+  }
+
+  function load() {
+    main.innerHTML = '<p class="wait" role="status">Getting your invoice…</p>';
+    var key = location.hash.slice(1);
+    if (!/^[A-Z0-9-]{3,30}-[A-Za-z0-9]{22}$/.test(key)) return show({ state: 'unknown' });
+    fetch(ENDPOINT, { method: 'POST', body: JSON.stringify({ action: 'payGet', key: key }) }).then(function (r) { return r.json(); }).then(function (v) {
+      if (!v || !v.ok) throw new Error('payGet');
+      show(v);
+    }).catch(function (e) {
+      console.error(e);
+      stop('Could not load.', 'Check your connection and try again.<br><br><button class="go" type="button" id="again">Try again</button>');
+      document.getElementById('again').onclick = load;
+    });
+  }
+  addEventListener('hashchange', load);
+  load();
+})();
+</script>
+</body>
+</html>

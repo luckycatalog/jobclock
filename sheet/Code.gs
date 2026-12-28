@@ -110,6 +110,7 @@ var SETTINGS_DEFAULTS = [
   ['Set-aside: NY State %', 5.5],
   ['Set-aside: NYC %', 3.5],
   ['Client page', 'https://luckycatalog.github.io/jobclock/details/'],
+  ['Pay page', 'https://luckycatalog.github.io/jobclock/pay/'],
   ['Approval page', 'https://luckycatalog.github.io/jobclock/approve/'],
   ['Approval page over ($)', 1000],
   ['Report email', ''],
@@ -246,6 +247,8 @@ function doPost(e) {
   if (body.action === 'clientDetails') return reply_(clientIntake_(body));
   // the public quote approval page: no sync key, every request needs that quote's own private link
   if (/^approv/.test(String(body.action || ''))) return reply_(approvalRequest_(body));
+  // the public pay page: no sync key, it only reads how to pay the one invoice its private link is for
+  if (body.action === 'payGet') return reply_(payGet_(body));
   if (body.token !== SYNC_KEY) return reply_({ ok: false, error: 'wrong sync key' });
 
   var lock = LockService.getScriptLock();
@@ -2398,7 +2401,8 @@ function makeInvoice_(jobs, row, r, extra, assets) {
     client: { name: client, email: String(r[J.email - 1] || '').trim(), address: String(r[J.address - 1] || '').trim() },
     items: items,
     payment_terms: String(settings['Payment terms'] || ''),
-    payment_instructions: payInstructions_(settings, items.reduce(function (a, it) { return a + (Number(it.amount) || 0); }, 0))
+    payment_instructions: payInstructions_(settings, items.reduce(function (a, it) { return a + (Number(it.amount) || 0); }, 0)),
+    qr: payQr_(number, items.reduce(function (a, it) { return a + (Number(it.amount) || 0); }, 0))
   };
   var bytes = lc8DocPdf_(assets.jsPDF, { regular: assets.regular, bold: assets.bold, mascot: assets.mascot, photos: photos }, spec);
   var total = items.reduce(function (a, it) { return a + (Number(it.amount) || 0); }, 0);
@@ -2506,15 +2510,23 @@ function detailsNote_(client, quote, signed) {
   };
 }
 
-// a plain email body as HTML, with a details note's box where its text is
-function emailHtml_(body, note) {
+// a plain email body as HTML, with each note's box (detailsNote_, payNote_) where its text is. '' when no note has a box
+function emailHtml_(body, notes) {
+  notes = [].concat(notes).filter(function (n) { return n && n.html && body.indexOf(n.text) >= 0; });
+  if (!notes.length) return '';
   var html = function (text) {
     return text.split(/\n{2,}/).filter(function (p) { return p.trim(); }).map(function (p) {
       return '<p style="margin:0 0 16px">' + escape_(p.trim()).replace(/https?:\/\/[^\s<]+/g, '<a href="$&" style="word-break:break-all">$&</a>').replace(/\n/g, '<br>') + '</p>';
     }).join('');
   };
-  var at = body.indexOf(note.text);
-  return '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#111">' + html(body.slice(0, at)) + note.html + html(body.slice(at + note.text.length)) + '</div>';
+  notes.sort(function (a, b) { return body.indexOf(a.text) - body.indexOf(b.text); });
+  var out = '', from = 0;
+  notes.forEach(function (n) {
+    var at = body.indexOf(n.text, from);
+    out += html(body.slice(from, at)) + n.html;
+    from = at + n.text.length;
+  });
+  return '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#111">' + out + html(body.slice(from)) + '</div>';
 }
 
 // the Drive folder a file sits in. Emails that attach a PDF link its folder, not the file: Gmail shows a file
@@ -2820,6 +2832,118 @@ function payInstructions_(settings, total) {
   return lines.join('\n');
 }
 
+// ---------- pay page: a private link per invoice or quote deposit ----------
+//
+// web/pay in this repo. The link is the invoice number plus a code only this script can make (after the #, so it
+// never reaches the web host's logs). Nothing is stored per invoice: the page asks the sheet each time, so it
+// always shows today's Zelle, Venmo and paid status. A quote's deposit uses its number with -D, like its record.
+
+function paySecret_() {
+  var props = PropertiesService.getScriptProperties(), secret = props.getProperty('paySecret');
+  if (!secret) {
+    // changing this breaks every pay link already sent
+    secret = Utilities.getUuid() + Utilities.getUuid();
+    props.setProperty('paySecret', secret);
+  }
+  return secret;
+}
+
+// about 130 bits. letters and digits only: mail apps cut a - or _ off the end of a link
+function payCode_(number) {
+  var bytes = Utilities.computeHmacSha256Signature(String(number).toUpperCase(), paySecret_());
+  return Utilities.base64Encode(bytes).replace(/[^A-Za-z0-9]/g, '').slice(0, 22);
+}
+
+// '' when Settings "Pay page" is blank: documents and emails then only list the Zelle and Venmo details
+function payUrl_(number) {
+  var base = String(getSetting_('Pay page') || '').trim();
+  return base && number ? base + '#' + String(number).toUpperCase() + '-' + payCode_(number) : '';
+}
+
+// Venmo opens with who, how much and what for filled in
+function venmoLink_(handle, amount, note) {
+  return 'https://venmo.com/' + encodeURIComponent(String(handle).replace(/^@/, '')) + '?txn=pay&amount=' + Number(amount).toFixed(2) + '&note=' + encodeURIComponent(note);
+}
+
+// the link inside Zelle's own QR codes: pick a bank and its app opens with the recipient filled in. it can't carry an amount
+function zelleLink_(to) {
+  var token = String(to).indexOf('@') > 0 ? String(to).trim() : String(to).replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+  var data = JSON.stringify({ name: LC8_BIZ.owner.toUpperCase(), action: 'payment', token: token });
+  while (data.length % 3) data += ' '; // no = at the end of the link
+  return 'https://enroll.zellepay.com/qr-codes?data=' + encodeURIComponent(Utilities.base64Encode(data));
+}
+
+// what a number is for and what's owed on it: { label, job, amount, paid }, or null when there's nothing to pay
+function payable_(number) {
+  number = String(number || '').toUpperCase();
+  // the $1 sample from testClientDraft, to try the page on a phone
+  if (number === 'LC8-SAMPLE') return { label: 'Invoice LC8-SAMPLE', job: 'Sample job', amount: 1, paid: false };
+  var bills = billing_(), inv = null, quote = quoteOfDeposit_(number);
+  Object.keys(bills).forEach(function (k) {
+    bills[k].invoices.forEach(function (x) { if (x.number.toUpperCase() === number) inv = x; });
+  });
+  if (inv) return inv.amount > 0 ? { label: quote ? 'Deposit for quote ' + quote : 'Invoice ' + inv.number, job: inv.job, amount: inv.amount, paid: inv.paid } : null;
+  // a deposit asked on a quote that isn't a job yet
+  var d = quote && documentRows_().filter(function (x) { return x.type === 'quote' && x.number.toUpperCase() === quote; })[0];
+  var m = d && !/declin|lost|dead|cancel/i.test(d.notes) && /(\d+)% deposit \$([\d,]+(?:\.\d+)?)/.exec(d.notes);
+  var amount = m ? Number(m[2].replace(/,/g, '')) || 0 : 0;
+  // signed online with a deposit that isn't in the quote's Notes: what they signed counts
+  var signed = d && !m && !/declin|lost|dead|cancel/i.test(d.notes) ? approvalOfQuote_(quote) : null;
+  if (signed && signed.record) amount = signed.deposit;
+  return amount > 0 ? { label: (m && m[1] === '100' ? 'Payment for quote ' : 'Deposit for quote ') + quote, job: d.job || quoteTitle_(d.notes), amount: amount, paid: false } : null;
+}
+
+function payGet_(b) {
+  try {
+    var m = /^([A-Z0-9-]{3,30})-([A-Za-z0-9]{22})$/.exec(String(b.key || ''));
+    if (!m || payCode_(m[1]) !== m[2]) return { ok: true, state: 'unknown' };
+    var p = payable_(m[1]);
+    if (!p) return { ok: true, state: 'closed' };
+    var out = { ok: true, state: p.paid ? 'paid' : 'due', label: p.label, job: p.job, amount: p.amount };
+    if (p.paid) return out;
+    var settings = settingsMap_();
+    var zelle = String(settings['Zelle'] || '').trim(), venmo = String(settings['Venmo'] || '').trim();
+    if (zelle) out.zelle = { to: zelle, name: LC8_BIZ.owner, amount: p.amount, url: zelleLink_(zelle) };
+    if (venmo) {
+      var total = venmoTotal_(p.amount, settings);
+      out.venmo = { to: venmo, amount: total, fee: venmoFee_(settings).label, url: venmoLink_(venmo, total, p.label) };
+    }
+    out.extra = String(settings['Payment instructions'] || '').trim();
+    return out;
+  } catch (err) {
+    console.error('payGet: ' + (err && err.stack || err));
+    return { ok: false, error: 'Something went wrong. Please email ' + LC8_BIZ.email + '.' };
+  }
+}
+
+// how to pay, for client emails: { text, html } like detailsNote_, with a button when there's a pay page. null = nothing to say
+function payNote_(number, amount) {
+  var plain = payInstructions_(settingsMap_(), amount), url = '';
+  try { if (amount > 0) url = payUrl_(number); } catch (err) { console.error('pay link: ' + err); }
+  if (!plain) return null;
+  if (!url) return { text: 'How to pay:\n' + plain + '\n\n', html: '' };
+  var line = 'Venmo opens filled in. Zelle opens your bank\'s app with my details in, and you add the amount.';
+  return {
+    text: 'Pay here: ' + url + '\n' + line + '\n\nOr pay by hand:\n' + plain + '\n\n',
+    html: '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:4px 0 20px"><tr><td style="border:2px solid #111;padding:16px 18px;color:#111">' +
+      '<a href="' + escape_(url) + '" style="display:inline-block;background:#111;color:#fff;font-size:17px;font-weight:bold;text-decoration:none;padding:14px 26px">Pay ' + escape_(money_(amount)) + '</a>' +
+      '<div style="margin-top:12px">' + escape_(line) + '</div>' +
+      '<div style="margin-top:12px;font-size:13px;color:#555">Or pay by hand:<br>' + escape_(plain).replace(/\n/g, '<br>') + '</div></td></tr></table>'
+  };
+}
+
+// the QR code for a PDF, or null
+function payQr_(number, amount) {
+  try {
+    var url = amount > 0 ? payUrl_(number) : '';
+    return url ? { modules: qrModules_(url), title: 'SCAN TO PAY', link: url,
+      text: 'Point your phone\'s camera here, or click this if you\'re on a screen. Venmo opens filled in. Zelle opens your bank\'s app with our details in, and you add the amount.' } : null;
+  } catch (err) {
+    console.log('no pay QR on ' + number + ': ' + err);
+    return null;
+  }
+}
+
 // add Settings rows that newer versions use, without touching what's there
 function ensureSettings_() {
   var have = settingsMap_();
@@ -2912,12 +3036,15 @@ function quotePdf_(q, fileName) {
       : q.pct + '% deposit required: ' + money_(q.deposit) + '. The deposit comes off the final invoice.';
     spec.payment_instructions = payInstructions_(settingsMap_(), q.deposit);
   }
+  spec.qr = [];
+  // over the approval limit the pay link comes with the signed copy instead, so nobody pays before signing
+  if (q.deposit > 0 && !q.approve) spec.qr.push(payQr_(q.number + '-D', q.deposit));
   // QR code to the approval page, or on smaller quotes to the client details page, so a printed quote works too
   var page = q.approve || (clientHasDetails_(q.client) ? '' : clientPageUrl_(q.number));
   if (page) {
     try {
-      spec.qr = { modules: qrModules_(page), title: q.approve ? 'APPROVE THIS QUOTE' : 'YOUR DETAILS', link: page, url: page.replace(/^https?:\/\//, ''),
-        text: q.approve ? 'Scan, or open the link below, to approve the scope and price. This link is private to you.' : 'Scan to send your contact and billing details so the invoice and receipts reach you.' };
+      spec.qr.push({ modules: qrModules_(page), title: q.approve ? 'APPROVE THIS QUOTE' : 'YOUR DETAILS', link: page, url: page.replace(/^https?:\/\//, ''),
+        text: q.approve ? 'Scan, or open the link below, to approve the scope and price. This link is private to you.' : 'Scan to send your contact and billing details so the invoice and receipts reach you.' });
     } catch (err) { console.log('no QR on quote: ' + err); }
   }
   return pdfBlob_(lc8DocPdf_(assets.jsPDF, assets, spec), fileName);
@@ -3153,7 +3280,8 @@ function approvalRequest_(b) {
 function approvalSignedView_(a) {
   var r = JSON.parse(a.record);
   return { ok: true, state: 'approved', quote: r.content, name: r.name, when: r.when, copy: !!a.copy, email: maskEmail_(r.email),
-    details: clientHasDetails_(r.content.client) ? '' : clientPageUrl_(r.content.quote) };
+    details: clientHasDetails_(r.content.client) ? '' : clientPageUrl_(r.content.quote),
+    pay: r.content.deposit > 0 ? payUrl_(r.content.quote + '-D') : '' };
 }
 
 function approvalGet_(a) {
@@ -3277,12 +3405,14 @@ function finishApproval_(a) {
     // the one email that goes to a client by itself (Brent, Dec 28 2026): their own signed copy
     try {
       var ask = detailsNote_(c.client, c.quote, true);
+      var pay = c.deposit > 0 ? payNote_(c.quote + '-D', c.deposit) : null;
       var body = 'Hi ' + (r.name.split(' ')[0]) + ',\n\nThanks for approving quote ' + c.quote + ' for ' + c.job + ' (' + money_(c.price) + '). Your signed copy is attached' + (kept.length ? ', with the ' + kept.map(function (k) { return k.label.toLowerCase(); }).join(' and ') + ' it covers' : '') + '.\n\n' +
           (ask ? ask.text : '') +
-          (c.deposit > 0 ? 'Next is the ' + money_(c.deposit) + (c.deposit >= c.price ? ' payment' : ' deposit') + '. The details are on your quote.\n\n' : '') +
+          (c.deposit > 0 ? 'Next is the ' + money_(c.deposit) + (c.deposit >= c.price ? ' payment' : ' deposit') + (pay ? '.\n\n' + pay.text : '. The details are on your quote.\n\n') : '') +
           'If you didn\'t approve this, please reply right away.\n\nThanks,\n' + LC8_BIZ.owner.split(' ')[0] + '\n' + LC8_BIZ.business_name + ' \u00b7 ' + LC8_BIZ.phone;
       var mail = { to: r.email, name: LC8_BIZ.business_name, replyTo: LC8_BIZ.email, subject: 'Your signed copy: quote ' + c.quote + ', ' + c.job, attachments: files, body: body };
-      if (ask) mail.htmlBody = emailHtml_(body, ask);
+      var mailHtml = emailHtml_(body, [ask, pay]);
+      if (mailHtml) mail.htmlBody = mailHtml;
       MailApp.sendEmail(mail);
       note('client');
     } catch (err) {
@@ -3404,15 +3534,17 @@ function reminderDraft_(inv, to, client) {
   var sent = asDate_(inv.date);
   var when = sent ? Utilities.formatDate(sent, Session.getScriptTimeZone(), 'MMMM d') : '';
   var owner = String(LC8_BIZ.owner || '').split(' ')[0] || '';
+  var pay = payNote_(inv.number, inv.amount);
   var body = 'Hi ' + first + ',\n\n' +
     'Just a friendly reminder that invoice ' + inv.number + ' for ' + inv.job + ' (' + money_(inv.amount) + ')' + (when ? ', sent ' + when + ',' : '') + ' is still open. ' +
     'I\'ve attached it again here. Let me know if you have any questions.\n\n' +
-    (function (p) { return p ? 'How to pay:\n' + p + '\n\n' : ''; })(payInstructions_(settingsMap_(), inv.amount)) +
+    (pay ? pay.text : '') +
     'Thanks,\n' + owner + '\n' + LC8_BIZ.business_name + ' · ' + LC8_BIZ.phone;
   var files = [];
   var id = idFromUrl_(inv.link);
   if (id) { try { files.push(DriveApp.getFileById(id).getBlob()); } catch (err) {} }
-  makeDraft_(to, 'Reminder: invoice ' + inv.number + ' for ' + inv.job, body, files, 'Overdue: ' + inv.number + ' · ' + (client || inv.job) + ' · ' + money_(inv.amount));
+  makeDraft_(to, 'Reminder: invoice ' + inv.number + ' for ' + inv.job, body, files, 'Overdue: ' + inv.number + ' · ' + (client || inv.job) + ' · ' + money_(inv.amount),
+    { htmlBody: emailHtml_(body, pay) });
 }
 
 // a Gmail draft (never sent), then an email to you so it doesn't sit unnoticed in Drafts
@@ -3448,7 +3580,7 @@ function docDraft_(d) {
   var first = String(d.client || '').split(/\s+/)[0] || 'there';
   var owner = String(LC8_BIZ.owner || '').split(' ')[0] || '';
   var sign = 'Thanks,\n' + owner + '\n' + LC8_BIZ.business_name + ' · ' + LC8_BIZ.phone;
-  var subject, msg, ask = null;
+  var subject, msg, ask = null, payBox = null;
   if (d.kind === 'Quote') {
     subject = 'Quote ' + d.number + ': ' + d.title;
     msg = 'Attached is quote ' + d.number + ' for ' + d.title + ' (' + money_(d.amount) + '). Let me know if you have any questions' + (d.approve ? '' : ', or if you\'d like to go ahead') + '.\n\n';
@@ -3460,23 +3592,25 @@ function docDraft_(d) {
     var formUrl = clientPageUrl_(d.number) || String(getSetting_('Client form') || '');
     if (!d.approve && formUrl && !clientHasDetails_(d.client)) msg += 'If you\'d like to go ahead, please add your contact and billing details here so the invoice and receipts reach you: ' + formUrl + '\n\n';
     if (d.deposit) {
-      var dpay = payInstructions_(settingsMap_(), d.deposit);
-      msg += (d.depositPct === 100 ? 'Payment in full required: ' : d.depositPct + '% deposit required: ') + money_(d.deposit) + '.\n\n' + (dpay ? 'How to pay:\n' + dpay + '\n\n' : '');
+      // over the approval limit the button comes with the signed copy, so nobody pays before signing
+      var dpay = d.approve ? payInstructions_(settingsMap_(), d.deposit) : '';
+      if (!d.approve) payBox = payNote_(d.number + '-D', d.deposit);
+      msg += (d.depositPct === 100 ? 'Payment in full required: ' : d.depositPct + '% deposit required: ') + money_(d.deposit) + '.\n\n' + (payBox ? payBox.text : dpay ? 'How to pay:\n' + dpay + '\n\n' : '');
     }
   } else if (d.kind === 'Receipt') {
     subject = 'Receipt ' + d.number + ': ' + d.title;
     msg = 'Thank you for your payment. Attached is receipt ' + d.number + (d.invoice ? (quoteOfDeposit_(d.invoice) ? ' for your deposit on quote ' + quoteOfDeposit_(d.invoice) : ' for invoice ' + d.invoice) : '') + ' (' + money_(d.amount) + ' received).\n\n' + (d.depositNote ? d.depositNote + '\n\n' : '');
   } else {
     subject = 'Invoice ' + d.number + ': ' + d.title;
-    var pay = payInstructions_(settingsMap_(), d.amount);
-    msg = 'Attached is invoice ' + d.number + ' for ' + (d.line || d.title) + ' (' + money_(d.amount) + ').\n\n' + (pay ? 'How to pay:\n' + pay + '\n\n' : '');
+    payBox = payNote_(d.number, d.amount);
+    msg = 'Attached is invoice ' + d.number + ' for ' + (d.line || d.title) + ' (' + money_(d.amount) + ').\n\n' + (payBox ? payBox.text : '');
   }
   var body = 'Hi ' + first + ',\n\n' + msg + sign;
   var html = '<p><b>' + escape_(d.number) + '</b> · ' + escape_(d.line || d.title) + ' · ' + escape_(money_(d.amount)) + (d.deposit ? ' · ' + d.depositPct + '% deposit ' + escape_(money_(d.deposit)) : '') +
     (d.folder ? ' · filed to ' + (d.url && folderUrl_(d.url) ? '<a href="' + folderUrl_(d.url) + '">' + escape_(d.folder) + '</a>' : escape_(d.folder)) : '') + '</p>' +
     (d.note ? '<p><i>' + escape_(d.note) + '</i></p>' : '') + '<p>The PDF is attached so you can check it first.</p>';
   try {
-    makeDraft_(d.to || '', subject, body, [d.blob], d.number + ' · ' + (d.client || d.title) + ' · ' + money_(d.amount), { subject: d.kind + ' ready', html: html, attach: true, htmlBody: ask ? emailHtml_(body, ask) : '' });
+    makeDraft_(d.to || '', subject, body, [d.blob], d.number + ' · ' + (d.client || d.title) + ' · ' + money_(d.amount), { subject: d.kind + ' ready', html: html, attach: true, htmlBody: emailHtml_(body, [ask, payBox]) });
   } catch (err) {
     // no draft (bad address, Gmail down): still send you the PDF
     MailApp.sendEmail({ to: reportEmail_(), subject: d.kind + ' ready (no draft): ' + d.title + ' ' + d.number,
@@ -3488,9 +3622,9 @@ function docDraft_(d) {
 function testClientDraft() {
   var assets = brandAssets_();
   var settings = settingsMap_();
-  var spec = { type: 'invoice', number: 'LC8-SAMPLE', date: today_(), job: 'Sample job', client: { name: 'Sample Client' }, items: [{ description: 'Sample job', amount: 1000 }],
-    payment_terms: String(settings['Payment terms'] || ''), payment_instructions: payInstructions_(settings, 1000) };
-  docDraft_({ kind: 'Invoice', number: 'LC8-SAMPLE', title: 'Sample job', client: 'Sample Client', to: reportEmail_(), amount: 1000,
+  var spec = { type: 'invoice', number: 'LC8-SAMPLE', date: today_(), job: 'Sample job', client: { name: 'Sample Client' }, items: [{ description: 'Sample job', amount: 1 }],
+    payment_terms: String(settings['Payment terms'] || ''), payment_instructions: payInstructions_(settings, 1), qr: payQr_('LC8-SAMPLE', 1) };
+  docDraft_({ kind: 'Invoice', number: 'LC8-SAMPLE', title: 'Sample job', client: 'Sample Client', to: reportEmail_(), amount: 1,
     blob: pdfBlob_(lc8DocPdf_(assets.jsPDF, assets, spec), 'Sample invoice.pdf'), note: 'Test from the sheet script. Nothing was logged.' });
 }
 
@@ -3512,7 +3646,7 @@ function clientEmail_(client) {
 function testOverdueDraft() {
   var d = new Date();
   d.setDate(d.getDate() - 21);
-  reminderDraft_({ number: 'LC8-SAMPLE', job: 'Sample job', amount: 1200, date: d, link: '' }, reportEmail_(), 'Sample Client');
+  reminderDraft_({ number: 'LC8-SAMPLE', job: 'Sample job', amount: 1, date: d, link: '' }, reportEmail_(), 'Sample Client');
 }
 
 // ---------- materials logged on Jobo ----------
@@ -3649,7 +3783,7 @@ function makeExtraInvoice_(name, line, amount, notes, col, kind) {
       type: 'invoice', number: n.number, date: date, job: j.name,
       client: { name: client, email: String(j.r[J.email - 1] || '').trim(), address: String(j.r[J.address - 1] || '').trim() },
       items: [{ description: line, amount: amount }],
-      payment_terms: String(settings['Payment terms'] || ''), payment_instructions: payInstructions_(settings, amount)
+      payment_terms: String(settings['Payment terms'] || ''), payment_instructions: payInstructions_(settings, amount), qr: payQr_(n.number, amount)
     };
     var fileName = date + ' ' + j.name + ' - Invoice ' + n.number + ' (' + kind + ').pdf';
     var blob = pdfBlob_(lc8DocPdf_(assets.jsPDF, assets, spec), fileName);
