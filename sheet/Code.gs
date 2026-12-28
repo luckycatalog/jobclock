@@ -2860,14 +2860,26 @@ function payUrl_(number) {
   return base && number ? base + '#' + String(number).toUpperCase() + '-' + payCode_(number) : '';
 }
 
+// just the handle or address: Settings may say more, like "@luckycatalog (Lucky Catalog 8)"
+function venmoHandle_(v) {
+  var m = /@([\w-]+)/.exec(v) || /([\w-]+)/.exec(v);
+  return m ? m[1] : '';
+}
+
+function zelleAddress_(v) {
+  var m = /[^\s()<>,;]+@[^\s()<>,;]+\.[a-z]{2,}/i.exec(v) || /\+?1?[\s.(-]*\d{3}[\s.)-]*\d{3}[\s.-]*\d{4}/.exec(v);
+  return m ? m[0].trim() : String(v).trim();
+}
+
 // Venmo opens with who, how much and what for filled in
 function venmoLink_(handle, amount, note) {
-  return 'https://venmo.com/' + encodeURIComponent(String(handle).replace(/^@/, '')) + '?txn=pay&amount=' + Number(amount).toFixed(2) + '&note=' + encodeURIComponent(note);
+  return 'https://venmo.com/' + encodeURIComponent(venmoHandle_(handle)) + '?txn=pay&amount=' + Number(amount).toFixed(2) + '&note=' + encodeURIComponent(note);
 }
 
 // the link inside Zelle's own QR codes: pick a bank and its app opens with the recipient filled in. it can't carry an amount
 function zelleLink_(to) {
-  var token = String(to).indexOf('@') > 0 ? String(to).trim() : String(to).replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+  to = zelleAddress_(to);
+  var token = to.indexOf('@') > 0 ? to : to.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
   var data = JSON.stringify({ name: LC8_BIZ.owner.toUpperCase(), action: 'payment', token: token });
   while (data.length % 3) data += ' '; // no = at the end of the link
   return 'https://enroll.zellepay.com/qr-codes?data=' + encodeURIComponent(Utilities.base64Encode(data));
@@ -2903,10 +2915,10 @@ function payGet_(b) {
     if (p.paid) return out;
     var settings = settingsMap_();
     var zelle = String(settings['Zelle'] || '').trim(), venmo = String(settings['Venmo'] || '').trim();
-    if (zelle) out.zelle = { to: zelle, name: LC8_BIZ.owner, amount: p.amount, url: zelleLink_(zelle) };
+    if (zelle) out.zelle = { to: zelleAddress_(zelle), name: LC8_BIZ.owner, amount: p.amount, url: zelleLink_(zelle) };
     if (venmo) {
       var total = venmoTotal_(p.amount, settings);
-      out.venmo = { to: venmo, amount: total, fee: venmoFee_(settings).label, url: venmoLink_(venmo, total, p.label) };
+      out.venmo = { to: '@' + venmoHandle_(venmo), amount: total, fee: venmoFee_(settings).label, url: venmoLink_(venmo, total, p.label) };
     }
     out.extra = String(settings['Payment instructions'] || '').trim();
     return out;
