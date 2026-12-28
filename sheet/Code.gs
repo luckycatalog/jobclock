@@ -10,6 +10,8 @@
  *   - every job gets its own Drive folder in Jobs (hourly, and right away for jobs added on Jobo)
  *   - quotes: Jobo offers open quotes (Documents tab) when adding a job; the Quote column links them,
  *     and the quote's PDF moves into the job's folder. You can also type a quote number into the Quote column.
+ *   - signed drawings: a client's reply with the signed drawing attached is filed in the job's folder and on Documents
+ *     (hourly), with a short email to you; if the job is unclear it asks you by email and files it from your reply
  *   - renames: rename a job on Jobo or in the Job column; Log, Receipts, Documents and the folder follow
  *   - Jobo Office also: Mark paid (branded client receipt), New quote (branded quote), Overdue (Gmail reminder
  *     draft to the client, never sent), Job file (branded private PDF), Close a job; Add material on a job
@@ -869,6 +871,7 @@ function hourly() {
   updateJobStats_();
   refreshJobChoices_();
   ensureJobFolders_();
+  try { checkSignedDrawings(); } catch (err) { console.error('signed drawings: ' + err); }
   fileLinkedQuotes_();
   ensureStatusRule_();
   try { syncClosedFolders_(); } catch (err) { console.error('closed folders: ' + err); }
@@ -990,7 +993,11 @@ function fileLinkedQuotes_() {
   var docsSheet = ss.getSheetByName(TAB.documents);
   if (!jobs || !docsSheet || jobs.getLastRow() < 2) return 0;
   var byNumber = {};
-  documentRows_().forEach(function (d) { if (d.number) byNumber[d.number.toUpperCase()] = d; });
+  var drawings = [];
+  documentRows_().forEach(function (d) {
+    if (d.number) byNumber[d.number.toUpperCase()] = d;
+    if (d.type === DRAWING.toLowerCase() && !d.job) drawings.push(d);
+  });
   var moved = 0;
   jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues().forEach(function (r) {
     var name = String(r[J.job - 1]).trim();
@@ -1005,6 +1012,18 @@ function fileLinkedQuotes_() {
         d.job = name;
       }
       quoteDeposit_(d, name, byNumber, docsSheet);
+      // signed drawings that came back before this was a job
+      drawings.forEach(function (w) {
+        if (w.job || !folderId || w.related.toUpperCase() !== num.toUpperCase()) return;
+        try {
+          var f = DriveApp.getFileById(idFromUrl_(w.link));
+          f.moveTo(DriveApp.getFolderById(folderId));
+          f.setName(f.getName().replace(/^(\d{4}-\d\d-\d\d) .* - (Signed drawing( \d+)?\.\w+)$/, function (all, day, rest) { return day + ' ' + name + ' - ' + rest; }));
+          docsSheet.getRange(w.row, D.job).setValue(name);
+          w.job = name;
+          moved++;
+        } catch (err) { console.error('signed drawing ' + w.number + ': ' + err); }
+      });
       var fileId = idFromUrl_(d.link);
       if (!folderId || !fileId) return;
       try {
@@ -1317,6 +1336,271 @@ function clientEmailsFromReplies_() {
   var keys = Object.keys(seen);
   if (keys.length > 500) keys.slice(0, keys.length - 500).forEach(function (k) { delete seen[k]; });
   props.setProperty('clientReplies', JSON.stringify(seen));
+}
+
+// ---------- signed drawings that come back by email ----------
+
+// a client replies with a signed drawing: save it in the job's folder as "YYYY-MM-DD Job - Signed drawing", log it on
+// Documents (type "Signed drawing", Related to = the quote) and email you a short note. A quote that isn't a job yet
+// keeps its drawing in Quotes until fileLinkedQuotes_ moves both. Anything unclear is emailed to you as a question;
+// reply to it with the job name or quote number and the next hourly run files it.
+var DRAWING = 'Signed drawing';
+var DRAWING_ASK = 'Which job is this drawing for?';
+
+function checkSignedDrawings() {
+  var props = PropertiesService.getScriptProperties();
+  // mail from before this was switched on is left alone
+  var since = Number(props.getProperty('drawingsSince'));
+  if (!since) { since = Date.now(); props.setProperty('drawingsSince', String(since)); }
+  var done = {};
+  try { done = JSON.parse(props.getProperty('drawingMsgs') || '{}'); } catch (err) {}
+  // '1'-'2' = failed that many times, asked = waiting on your answer, done = finished
+  var mark = function (id, state) {
+    delete done[id];
+    done[id] = state;
+    var keys = Object.keys(done);
+    keys.slice(0, Math.max(0, keys.length - 250)).forEach(function (k) { delete done[k]; });
+    props.setProperty('drawingMsgs', JSON.stringify(done));
+  };
+  var attempt = function (m, work) {
+    var id = m.getId();
+    try {
+      work();
+    } catch (err) {
+      console.error('signed drawing ' + id + ': ' + err);
+      var tries = (Number(done[id]) || 0) + 1;
+      mark(id, tries < 3 ? tries : 'done');
+      if (tries >= 3) drawingNote_('Could not file a drawing', '<p>"' + escape_(m.getSubject()) + '" from ' + escape_(m.getFrom()) + ' has a drawing I could not file (' + escape_(String(err)) + '). It is still in Gmail.</p>');
+    }
+  };
+  var fresh = function (m) { return m.getDate().getTime() >= since && (!done[m.getId()] || Number(done[m.getId()]) > 0); };
+  var book = drawingBook_();
+  var filed = [];
+
+  // your answers to earlier questions
+  GmailApp.search('newer_than:14d subject:"' + DRAWING_ASK.replace('?', '') + '"', 0, 30).forEach(function (t) {
+    t.getMessages().forEach(function (m) {
+      var ref = /\(ref (\w+)\)/.exec(m.getSubject() || '');
+      if (!ref || !fresh(m) || !/^\s*re\s*:/i.test(m.getSubject()) || !drawingFromOwner_(m)) return;
+      attempt(m, function () {
+        var id = ref[1];
+        if (done[id] !== 'asked') { mark(m.getId(), 'done'); return; }
+        var said = drawingTyped_(m);
+        var target = drawingTarget_([said], book);
+        if (!target.ok && !target.why) {
+          var job = book.jobs.filter(function (j) { return new RegExp('(^|[^a-z0-9])' + j.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^a-z0-9]|$)').test(said.toLowerCase()); })
+            .sort(function (a, b) { return b.name.length - a.name.length; })[0];
+          if (job) target = { ok: true, job: job.name, quote: job.quotes.join(', '), client: job.client };
+        }
+        if (target.ok) {
+          var original = GmailApp.getMessageById(id);
+          var files = drawingFiles_(original, null);
+          var good = files.filter(function (f) { return !f.same && !f.quote; });
+          filed.push(fileDrawing_(original, good.length ? good : files, target));
+          mark(id, 'done');
+        } else if (/^\s*(no|none|skip|ignore|not)\b/i.test(said)) {
+          mark(id, 'done');
+        } else {
+          drawingNote_(DRAWING_ASK + ' (ref ' + id + ')', '<p>I could not match that to a job' + (target.why ? ': ' + escape_(target.why) : '') + '. Reply with the exact job name or the quote number, or "skip".</p>');
+        }
+        mark(m.getId(), 'done');
+      });
+    });
+  });
+
+  // new mail with attachments
+  GmailApp.search('newer_than:14d has:attachment', 0, 100).forEach(function (t) {
+    var messages = t.getMessages();
+    messages.forEach(function (m) {
+      if (!fresh(m) || /\(ref \w+\)/.test(m.getSubject() || '')) return;
+      if ((m.getTo() + ',' + m.getCc()).toLowerCase().indexOf(receiptAddress_().toLowerCase()) >= 0) return;
+      var owner = drawingFromOwner_(m);
+      var mine = drawingEmail_(m.getFrom()) === drawingMe_();
+      // our own outgoing mail holds the unsigned drawing; only a reply or forward to ourselves can be a signed one
+      if (mine && !(owner && /^\s*(re|fwd?|fw)\s*:/i.test(m.getSubject() || ''))) return;
+      attempt(m, function () {
+        var sent = messages.filter(function (x) { return x.getId() !== m.getId() && x.getDate() < m.getDate() && drawingEmail_(x.getFrom()) === drawingMe_(); });
+        var files = drawingFiles_(m, sent);
+        if (!files.length) return;
+        var said = drawingTyped_(m), subject = m.getSubject() || '';
+        var texts = [subject, files.map(function (f) { return f.name; }).join(' '), said, m.getPlainBody() || ''];
+        sent.forEach(function (x) { texts.push(x.getSubject() + ' ' + x.getAttachments().map(function (a) { return a.getName(); }).join(' ')); });
+        var target = drawingTarget_(texts, book);
+        var signedWord = /\bsigned\b|signature/i;
+        var saysSigned = signedWord.test(said) || signedWord.test(subject) || files.some(function (f) { return signedWord.test(f.name.replace(/[_-]/g, ' ')); });
+        if (!target.ok && !target.number) {
+          // no document number anywhere: only worth a question if it looks like our drawing coming back
+          var known = owner || sent.length || book.emails[drawingEmail_(m.getFrom())];
+          if (!known || !(saysSigned || files.some(function (f) { return f.returned; }))) return;
+        }
+        var good = files.filter(function (f) { return !f.same && !f.quote && drawingLooksRight_(f, said, subject); });
+        var notYet = /\b(not|haven'?t|hasn'?t|didn'?t|can'?t|won'?t|will|i'?ll|before)\b[^.\n]{0,20}\bsign/i.test(said.replace(/\u2019/g, "'"));
+        var why = !target.ok ? target.why || 'there is no quote number in the email'
+          : notYet ? 'the email sounds like it is not signed yet'
+          : good.length ? ''
+          : files.every(function (f) { return f.same; }) ? 'the drawing came back exactly as it was sent, so it does not look signed'
+          : 'I can\'t tell if the attachment is a signed drawing';
+        if (why) {
+          askDrawing_(m, files, why, target);
+          mark(m.getId(), 'asked');
+          return;
+        }
+        var left = files.filter(function (f) { return good.indexOf(f) < 0; }).map(function (f) { return f.name; });
+        filed.push(fileDrawing_(m, good, target, left));
+        mark(m.getId(), 'done');
+      });
+    });
+  });
+  return filed;
+}
+
+// jobs, documents and client emails, read once per run
+function drawingBook_() {
+  var book = { docs: {}, jobs: [], emails: {} };
+  documentRows_().forEach(function (d) { if (d.number) book.docs[d.number.toUpperCase()] = d; });
+  clientRows_().forEach(function (c) { if (c.email) book.emails[String(c.email).trim().toLowerCase()] = true; });
+  var jobs = ss_().getSheetByName(TAB.jobs);
+  if (jobs && jobs.getLastRow() > 1) jobs.getRange(2, 1, jobs.getLastRow() - 1, JOB_HEADERS.length).getValues().forEach(function (r) {
+    var name = String(r[J.job - 1]).trim();
+    if (!name || name === SHOP) return;
+    book.jobs.push({ name: name, client: String(r[J.client - 1] || '').trim(), quotes: String(r[J.quote - 1] || '').toUpperCase().split(/[,\s]+/).filter(function (q) { return q; }) });
+    var email = String(r[J.email - 1] || '').trim().toLowerCase();
+    if (email) book.emails[email] = true;
+  });
+  return book;
+}
+
+// the job a drawing belongs to, from the first text that names a document (LC8-Q1004). more than one match is never guessed.
+// -> { ok, job ('' = quote with no job yet), quote, client, title } or { ok: false, why, number }
+function drawingTarget_(texts, book) {
+  for (var i = 0; i < texts.length; i++) {
+    var nums = {};
+    (String(texts[i] || '').toUpperCase().match(/LC8-[A-Z]*\d+/g) || []).forEach(function (n) { nums[n] = true; });
+    nums = Object.keys(nums);
+    if (!nums.length) continue;
+    var found = {}, unknown = [], why = '';
+    nums.forEach(function (n) {
+      var d = book.docs[n];
+      if (!d) { unknown.push(n); return; }
+      var quote = d.type === 'quote' ? n : '';
+      var jobs = quote ? book.jobs.filter(function (j) { return j.quotes.indexOf(n) >= 0; }) : book.jobs.filter(function (j) { return j.name === d.job; });
+      if (jobs.length > 1) why = n + ' is on more than one job (' + jobs.map(function (j) { return j.name; }).join(', ') + ')';
+      if (!jobs.length && !quote) { unknown.push(n); return; }
+      var job = jobs[0];
+      found[job ? 'job ' + job.name : n] = { ok: true, job: job ? job.name : '', quote: quote || job.quotes.join(', '), client: d.client || (job && job.client) || '', title: quoteTitle_(d.notes) || d.client || n };
+    });
+    var keys = Object.keys(found);
+    if (!why && keys.length > 1) why = 'the email names more than one quote or job (' + nums.join(', ') + ')';
+    if (!why && !keys.length) why = unknown.join(', ') + ' doesn\'t match a quote or job in the sheet';
+    return why ? { ok: false, why: why, number: nums[0] } : found[keys[0]];
+  }
+  return { ok: false, why: '', number: '' };
+}
+
+// PDFs and photos on a message, without signature logos. sent = our earlier messages in the thread, to spot a drawing
+// that came back under the same name (returned) or without any change at all (same)
+function drawingFiles_(m, sent) {
+  var names = {}, hashes = {};
+  (sent || []).forEach(function (x) {
+    x.getAttachments().forEach(function (a) { names[drawingKey_(a.getName())] = true; hashes[a.getHash()] = true; });
+  });
+  return m.getAttachments({ includeInlineImages: true, includeAttachments: true }).map(function (a) {
+    var name = a.getName() || '', type = String(a.getContentType() || '').toLowerCase();
+    var ext = (/\.(pdf|jpe?g|png|heic|heif|tiff?|webp)$/i.exec(name) || [])[1];
+    var pdf = type === 'application/pdf' || /^pdf$/i.test(ext || '');
+    // phones put photos inline, so inline pictures count; logos are small
+    if (!pdf && !(/^image\//.test(type) || ext) || a.getSize() < (pdf ? 1000 : 60000)) return null;
+    return { blob: a, name: name, pdf: pdf, ext: '.' + (pdf ? 'pdf' : (ext || type.replace('image/', '').replace('jpeg', 'jpg')).toLowerCase()),
+      same: !!hashes[a.getHash()], returned: !!names[drawingKey_(name)], quote: /\bquote\b/i.test(name) && !/drawing/i.test(name) };
+  }).filter(function (f) { return f; });
+}
+
+// "Drawing (1).pdf" and "Drawing copy.pdf" are "drawing"
+function drawingKey_(name) {
+  return String(name || '').toLowerCase().replace(/\.\w+$/, '').replace(/(\s*\(\d+\)|\s+copy|[\s_-]+signed)+$/, '').trim();
+}
+
+function drawingLooksRight_(f, said, subject) {
+  if (f.returned || /sign|drawing|dwg/i.test(f.name)) return true;
+  if (/\bsigned\b/i.test(said)) return true;
+  return f.pdf && /\bsign|drawing/i.test(said + ' ' + subject);
+}
+
+// what the sender typed, without the quoted email under it
+function drawingTyped_(m) {
+  var body = String(m.getPlainBody() || '').replace(/\r/g, '');
+  var cut = body.search(/^On [^\n]*(\n[^\n]*)?wrote:|^-{2,}\s*(Original|Forwarded) message|^Begin forwarded message|^From:\s|^>/im);
+  return (cut >= 0 ? body.slice(0, cut) : body).trim();
+}
+
+function drawingEmail_(from) {
+  var m = /<([^>]+)>/.exec(from || '');
+  return (m ? m[1] : String(from || '')).trim().toLowerCase();
+}
+
+function drawingMe_() {
+  return String(Session.getEffectiveUser().getEmail() || '').toLowerCase();
+}
+
+// Brent writing to this inbox: from the report address, or from this account to itself
+function drawingFromOwner_(m) {
+  var from = drawingEmail_(m.getFrom()), report = reportEmail_().trim().toLowerCase(), me = drawingMe_();
+  if (from === me) return drawingEmail_(m.getTo()) === me && !m.getCc();
+  return from === report;
+}
+
+function fileDrawing_(m, files, target, left) {
+  var j = target.job ? jobRow_(target.job) : null;
+  if (target.job && !j) throw new Error('no job called ' + target.job);
+  var folder = j ? jobFolderFor_(j.jobs, j.row, j.name) : child_(child_(DriveApp.getRootFolder(), String(getSetting_('Business name') || 'Lucky Catalog 8')), 'Quotes');
+  var label = j ? j.name : target.title;
+  var date = Utilities.formatDate(m.getDate(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  var docs = documentsTab_();
+  var taken = {};
+  documentRows_().forEach(function (d) { taken[d.number.toUpperCase()] = true; });
+  var made = [];
+  try {
+    var rows = files.map(function (f) {
+      var name, number, n = 1;
+      do { name = date + ' ' + label + ' - ' + DRAWING + (n > 1 ? ' ' + n : '') + f.ext; n++; } while (folder.getFilesByName(name).hasNext());
+      n = 1;
+      var base = (target.quote ? target.quote.split(',')[0] : date.replace(/-/g, '')) + '-DWG';
+      do { number = base + (n > 1 ? n : ''); n++; } while (taken[number.toUpperCase()]);
+      taken[number.toUpperCase()] = true;
+      var file = folder.createFile(f.blob.copyBlob().setName(name));
+      made.push(file);
+      return [number, DRAWING, date, j ? j.name : '', target.client, '', target.quote, file.getUrl(), 'Emailed by ' + drawingEmail_(m.getFrom())];
+    });
+    docs.getRange(docs.getLastRow() + 1, 1, rows.length, 9).setValues(rows);
+    SpreadsheetApp.flush();
+  } catch (err) {
+    // the next run tries again, so don't leave half of it behind
+    made.forEach(function (f) { try { f.setTrashed(true); } catch (e) {} });
+    throw err;
+  }
+  var names = made.map(function (f) { return f.getName(); });
+  // it is filed by now, so a note that can't be sent must not file it twice
+  try {
+    drawingNote_('Signed drawing filed: ' + label + (target.quote ? ' (' + target.quote + ')' : ''),
+      '<p>From ' + escape_(m.getFrom()) + '.</p><p>Saved in <a href="' + folder.getUrl() + '">' + (j ? escape_(j.name) + '\'s job folder' : 'Quotes') + '</a>:<br>' +
+      made.map(function (f) { return '<a href="' + f.getUrl() + '">' + escape_(f.getName()) + '</a>'; }).join('<br>') + '</p>' +
+      (j ? '' : '<p>This quote isn\'t a job yet. The drawing moves to the job folder when it is.</p>') +
+      (left && left.length ? '<p>Also attached, not filed: ' + escape_(left.join(', ')) + '</p>' : '') + '<p>Open it to check the signature.</p>');
+  } catch (err) { console.error('signed drawing note: ' + err); }
+  return names.join(', ');
+}
+
+function askDrawing_(m, files, why, target) {
+  var attach = [], size = 0;
+  files.forEach(function (f) { if (size + f.blob.getSize() < 20e6) { attach.push(f.blob.copyBlob()); size += f.blob.getSize(); } });
+  drawingNote_(DRAWING_ASK + ' (ref ' + m.getId() + ')',
+    '<p>' + escape_(m.getFrom()) + ' sent "' + escape_(m.getSubject()) + '" with: ' + escape_(files.map(function (f) { return f.name; }).join(', ')) + '.</p>' +
+    '<p>I did not file it because ' + escape_(why) + '.' + (target.ok ? ' It looks like ' + escape_([target.job || target.title, target.quote].filter(function (x) { return x; }).join(', ')) + '.' : '') + '</p>' +
+    '<p><b>Reply with the job name or quote number</b> and I\'ll file it within the hour. Reply "skip" to leave it.</p>', attach);
+}
+
+function drawingNote_(subject, html, files) {
+  MailApp.sendEmail({ to: reportEmail_(), subject: subject, htmlBody: html, attachments: files || [] });
 }
 
 // Jobo (or the sheet) renamed jobs. old names are remembered so time still queued on Jobo
@@ -2707,7 +2991,7 @@ function jobFileNow_(name) {
   var quotes = String(r[J.quote - 1] || '').toUpperCase().split(/[,\s]+/);
   var docs = documentRows_().filter(function (d) { return d.number && (d.job === j.name || (d.type === 'quote' && quotes.indexOf(d.number.toUpperCase()) >= 0)); });
   var documents = docs.map(function (d) {
-    return { number: d.number, type: d.type.charAt(0).toUpperCase() + d.type.slice(1), date: ymd(d.date), amount: d.amount, related: d.related, link: d.link };
+    return { number: d.number, type: d.type.charAt(0).toUpperCase() + d.type.slice(1), date: ymd(d.date), amount: d.type === DRAWING.toLowerCase() ? '' : d.amount, related: d.related, link: d.link };
   });
   var notes = [String(r[J.notes - 1] || '').replace(/^added on the Car Thing$/i, '')];
   if (r[J.reopened - 1]) notes.push('Reopened ' + ymd(r[J.reopened - 1]) + ' (' + (Number(r[J.hoursBefore - 1]) || 0) + 'h before), extra work ' + (String(r[J.billExtra - 1]) === 'Yes' ? 'billed ' + money_(Number(r[J.extraPrice - 1]) || 0) : 'not billed') + '.');

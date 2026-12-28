@@ -507,7 +507,7 @@ function lc8JobFilePdf_(jsPDF, assets, j, biz) {
   var docs = (j.documents || []).slice().sort(function (a, b) { return (String(a.date) + a.number).localeCompare(String(b.date) + b.number); });
   if (docs.length) {
     table(['NUMBER', 'TYPE', 'DATE', 'RELATED TO', 'AMOUNT'],
-      docs.map(function (d) { return [d.link ? { text: d.number, link: d.link } : d.number, d.type, k.niceDate(d.date), d.related || '', k.money(d.amount || 0)]; }),
+      docs.map(function (d) { return [d.link ? { text: d.number, link: d.link } : d.number, d.type, k.niceDate(d.date), d.related || '', d.amount === '' ? '' : k.money(d.amount || 0)]; }),
       [1.3, 1.0, 1.6, 1.4, 1.7], ['l', 'l', 'l', 'l', 'r']);
   } else plain('No documents yet.');
 
