@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>lucky catalog 8 · quote approval</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Archivo:wght@400;500;600&family=Herr+Von+Muellerhoff&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--ink:#111;--grey:#6b6b6b;--rule:#d6d6d6;--yellow:#ffc400}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html{scroll-behavior:smooth;scroll-padding-top:72px}
+body{margin:0;background:#fff;color:var(--ink);font:400 17px/1.5 Archivo,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip}
+h1,h2,h3,.b{font-family:"Archivo Black","Arial Black",sans-serif;font-weight:400;margin:0}
+p{margin:0}a{color:inherit}
+main{max-width:640px;margin:0 auto;padding:40px 24px 72px}
+header{text-align:center}
+header img{width:132px;height:auto;display:block;margin:0 auto 14px}
+.brand{font-size:19px}.sub{color:var(--grey);font-size:15px}
+.hero{border-top:2px solid var(--ink);margin-top:30px;padding-top:30px}
+.who{color:var(--grey);font-size:15px}
+h1{font-size:clamp(33px,8vw,50px);line-height:1.04;margin:10px 0 24px;text-wrap:balance}
+.price{display:flex;flex-wrap:wrap;gap:4px 18px;align-items:baseline;justify-content:space-between}
+.price .b{font-size:clamp(36px,9vw,52px);line-height:1}
+.price span:last-child{color:var(--grey);font-size:15px}
+section{border-top:1px solid var(--rule);margin-top:30px;padding-top:26px}
+h2{font-size:20px;margin-bottom:12px}
+ul{list-style:none;margin:0;padding:0}
+li{padding:9px 0 9px 22px;position:relative}
+li::before{content:"";position:absolute;left:0;top:18px;width:9px;height:9px;background:var(--ink)}
+.dwg{display:block;width:100%;padding:0;border:1.5px solid var(--ink);background:#fff;cursor:zoom-in;color:var(--ink)}
+.dwg canvas,.dwg img{display:block;width:100%;height:auto}.dwg canvas+canvas{border-top:1.5px solid var(--ink)}
+.load{color:var(--grey);padding:48px 16px;display:block;font-size:15px;text-align:center}
+.cap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 12px;color:var(--grey);font-size:14px;margin-top:8px}
+.sign{border-top:2px solid var(--ink)}
+.check{display:grid;grid-template-columns:30px 1fr;gap:14px;align-items:start;cursor:pointer;padding:4px 0 10px}
+.check input{appearance:none;width:30px;height:30px;margin:0;border:2px solid var(--ink);border-radius:0;background:#fff;cursor:pointer;display:grid;place-items:center}
+.check input:checked{background:var(--ink)}
+.check input:checked::after{content:"";width:8px;height:15px;border:solid #fff;border-width:0 3px 3px 0;transform:translateY(-2px) rotate(45deg)}
+.check .b{font-size:18px;display:block;line-height:30px}
+label.n{display:block;font-weight:600;font-size:15px;margin-top:18px}
+#name,#email{width:100%;font:400 19px Archivo,Arial,sans-serif;padding:10px 0;border:0;border-bottom:2px solid var(--ink);border-radius:0;background:none;color:var(--ink);margin-top:4px}
+.ink{font-family:"Herr Von Muellerhoff","Snell Roundhand",cursive;font-size:62px;line-height:1.1;height:78px;padding:4px 8px 0;white-space:nowrap;overflow:hidden}
+.ink:empty{height:14px}
+.terms{font-size:15px;line-height:1.5;margin:6px 0 20px}
+.go{display:block;width:100%;min-height:62px;font:400 19px "Archivo Black","Arial Black",sans-serif;background:var(--ink);color:#fff;border:2px solid var(--ink);border-radius:0;cursor:pointer;padding:12px}
+.go:hover{background:#fff;color:var(--ink)}.go:disabled{opacity:.55;cursor:default}
+.err{color:#b00020;min-height:26px;font-size:15px;padding-top:6px;font-weight:500}
+:focus-visible{outline:3px solid var(--yellow);outline-offset:3px;box-shadow:0 0 0 1.5px var(--ink)}
+.ask{font-size:15px;color:var(--grey);text-align:center}.ask a{color:var(--ink);font-weight:600;display:inline-block;padding:6px 0}
+.done{text-align:center}
+.done img{width:min(230px,60vw);height:auto;display:block;margin:10px auto 18px;animation:pop .55s cubic-bezier(.2,1.6,.4,1)}
+.done h1{margin:0 0 8px;font-size:clamp(46px,13vw,76px)}
+@keyframes pop{from{transform:scale(.3) rotate(-14deg);opacity:0}}
+.rec{text-align:left;border:1.5px solid var(--ink);margin:26px 0 0;padding:4px 18px 14px}
+.rec .ink{border-bottom:1px solid var(--rule)}
+dl{margin:0}dl div{display:grid;grid-template-columns:104px 1fr;gap:10px;padding:8px 0;border-bottom:1px solid var(--rule);font-size:15px}
+dl div:last-child{border:0}dt{color:var(--grey)}dd{margin:0;font-weight:500;overflow-wrap:anywhere}
+.next{text-align:left}.next li{padding-left:0;display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 16px;border-bottom:1px solid var(--rule)}.next li::before{display:none}.next span{color:var(--grey);font-size:15px}
+.plain{background:none;border:2px solid var(--ink);color:var(--ink);margin-top:18px}.plain:hover{background:var(--ink);color:#fff}
+.stop h1{margin-top:0}
+.bar{position:fixed;inset:auto 0 0;background:#fff;border-top:2px solid var(--ink);padding:10px max(20px,calc(50vw - 296px));display:flex;gap:16px;align-items:center;justify-content:space-between;transition:transform .2s}
+.bar.off{transform:translateY(110%);visibility:hidden}
+.bar .b{font-size:21px}.bar a{background:var(--ink);color:#fff;text-decoration:none;padding:12px 20px;font-size:16px}
+footer{margin-top:44px;padding-top:24px;border-top:2px solid var(--ink);text-align:center;font-size:15px}
+footer .b{font-size:16px;margin-bottom:4px}
+dialog{border:2px solid var(--ink);padding:0;width:min(1100px,calc(100vw - 20px));max-width:none;max-height:calc(100dvh - 20px);color:var(--ink);background:#fff}
+dialog::backdrop{background:rgb(0 0 0/.7)}
+dialog .top{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 8px 8px 18px;border-bottom:1.5px solid var(--ink);position:sticky;top:0;background:#fff}
+dialog button{min-height:44px;padding:0 16px;font:600 15px Archivo,Arial,sans-serif;background:var(--ink);color:#fff;border:0;cursor:pointer}
+.zoom{overflow:auto}.zoom canvas,.zoom img{display:block;width:max(100%,1000px);height:auto}
+textarea{width:100%;min-height:220px;font:400 17px/1.5 Archivo,Arial,sans-serif;border:2px solid var(--ink);border-radius:0;padding:12px;background:#fff;color:var(--ink);resize:vertical;margin-top:6px}
+.lines li{white-space:pre-wrap;overflow-wrap:anywhere}
+.wait{text-align:center;color:var(--grey);padding:60px 0}
+.note{background:var(--yellow);padding:12px 16px;margin-top:24px;font-weight:500}
+.pdf{background:none;border:0;padding:12px 0;font:600 16px Archivo,Arial,sans-serif;text-decoration:underline;cursor:pointer;color:var(--ink)}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<main>
+<header><img src="mascot.png" width="132" height="123" alt="Lucky Catalog 8 star" id="star"><p class="b brand">lucky catalog 8</p><p class="sub">fabrication + restoration</p></header>
+<div id="main"><p class="wait" role="status">Opening your quote…</p></div>
+<footer><p class="b">Brent Layson</p><p><a href="tel:+19295494455">929-549-4455</a></p><p><a href="mailto:luckycatalog8@gmail.com">luckycatalog8@gmail.com</a></p></footer>
+</main>
+<div class="bar off" id="bar"><span class="b" id="barPrice"></span><a class="b" href="#sign" id="barGo">Approve</a></div>
+<dialog id="dlg" aria-labelledby="dlgT"><div class="top"><span class="b" id="dlgT">Drawing</span><button id="dlgX" type="button">Close</button></div><div id="dlgB" class="zoom"></div></dialog>
+<script>
+(function () {
+  // the Job Clock sheet's web app. Every request carries this link's private key, which only opens this one quote.
+  var ENDPOINT = 'https://script.google.com/macros/s/AKfycbynSxC4zX6tLLZFsfx5xuCRJA325yt-4xPzak7QV3J29b4LDSen-fkbcPpH9l9m0agV/exec';
+  var m = /^#(own\.)?([\w-]{22})$/.exec(location.hash), key = m ? m[2] : '', own = !!(m && m[1]);
+  var main = document.getElementById('main'), bar = document.getElementById('bar'), dlg = document.getElementById('dlg');
+  var drawing = null, view = null, seen = null, round = 0;
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
+  function usd(n) { return '$' + Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function day(s) { var d = /^(\d+)-(\d+)-(\d+)$/.exec(s || ''); return d ? new Date(+d[1], d[2] - 1, +d[3]).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }) : ''; }
+  function call(data) {
+    data[own ? 'own' : 'key'] = key;
+    return fetch(ENDPOINT, { method: 'POST', body: JSON.stringify(data) }).then(function (r) { return r.json(); }).then(function (r) {
+      if (!r || !r.ok) { var e = new Error((r && r.error) || 'Something went wrong.'); e.said = true; throw e; }
+      return r;
+    });
+  }
+  function said(e) { return e && e.said ? e.message : 'Could not connect. Please try again, or email luckycatalog8@gmail.com.'; }
+  function bytes(b64) { var s = atob(b64), a = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; }
+  function deposit(q) { return !(q.deposit > 0) ? '' : q.deposit >= q.price ? 'Payment in full required: ' + usd(q.deposit) + '.' : Math.round(q.deposit / q.price * 100) + '% deposit required: ' + usd(q.deposit) + '. It comes off the final invoice.'; }
+  function lines(t) { return '<ul class="lines">' + String(t).split('\n').filter(function (l) { return l.trim(); }).map(function (l) { return '<li>' + esc(l.replace(/^\s*[-*\u2022]\s+/, '')) + '</li>'; }).join('') + '</ul>'; }
+  var ask = '<p class="ask">Something not right? Don\'t approve yet.<br><a href="mailto:luckycatalog8@gmail.com">Email Brent</a> or call <a href="tel:+19295494455">929-549-4455</a></p>';
+  function stop(title, text) { showBar(false); main.innerHTML = '<div class="hero stop"><h1>' + title + '</h1><p>' + text + '</p></div>'; }
+
+  function show(v, note) {
+    view = v; round++; drawing = null;
+    $('star').parentNode.hidden = v.state === 'approved';
+    if (v.state === 'unknown') return stop('This link doesn\'t work.', 'Please check that you copied all of it, or email Brent for a new one.');
+    if (v.state === 'notready') return stop('This quote isn\'t ready yet.', 'Brent is still finishing quote ' + esc(v.quote.quote) + '. Please try this link again later, or get in touch.');
+    if (v.state === 'replaced') return stop('This quote is no longer open.', 'Quote ' + esc(v.quote.quote) + ' has been replaced or withdrawn, so it can\'t be approved here. If you didn\'t get a new link, please get in touch.');
+    if (v.state === 'approved') return done(false);
+    var q = v.quote, n = round;
+    main.innerHTML = (note ? '<p class="note" role="alert">' + note + '</p>' : '') +
+      '<div class="hero"><p class="who">Quote ' + esc(q.quote) + ' for ' + esc(q.client) + (q.date ? '<br>' + day(q.date) : '') + '</p><h1>' + esc(q.job) + '</h1><div class="price"><span class="b">' + usd(q.price) + '</span><span>Total</span></div></div>' +
+      '<section><h2>Scope</h2>' + lines(q.scope) + '</section>' +
+      (q.drawing ? '<section><h2>Drawing</h2><button class="dwg" id="dwg" type="button" aria-label="Open the drawing larger" disabled><span class="load" id="dwgLoad">Loading the drawing…</span></button><p class="cap"><span id="dwgPages"></span><span>Tap to enlarge</span></p></section>' : '') +
+      (deposit(q) ? '<section><h2>' + (q.deposit >= q.price ? 'Payment' : 'Deposit') + '</h2><p>' + deposit(q) + '</p></section>' : '') +
+      '<section><button class="pdf" id="pdf" type="button">Save the full quote (PDF)</button></section>' +
+      '<section class="sign" id="sign"><form id="f" novalidate>' +
+      '<label class="check"><input type="checkbox" id="ok"><span class="b">' + esc(q.check) + '</span></label>' +
+      '<label class="n" for="name">Type your full name to sign</label><input id="name" autocomplete="name" maxlength="80">' +
+      '<div class="ink" id="ink" aria-hidden="true"></div>' +
+      (v.email ? '' : '<label class="n" for="email">Email for your signed copy</label><input id="email" type="email" autocomplete="email" maxlength="120">') +
+      '<p class="terms" style="margin-top:14px">' + esc(q.terms) + '</p>' +
+      '<button class="go" id="go">Approve ' + usd(q.price) + ' quote</button><p class="err" id="err" role="alert"></p></form>' + ask + '</section>';
+    $('barPrice').textContent = usd(q.price);
+    $('name').addEventListener('input', function (e) { $('ink').textContent = e.target.value; fit($('ink')); });
+    $('f').addEventListener('submit', approve);
+    $('pdf').onclick = function () { save('pdf', 'Quote ' + q.quote, this); };
+    showBar(true);
+    if (q.drawing) loadDrawing(n);
+  }
+
+  // the drawing has to be the one in this quote's fingerprint, and has to be on screen, before anyone can approve it
+  function loadDrawing(n) {
+    call({ action: 'approvalFile', which: 'drawing' }).then(function (f) {
+      if (n !== round) return;
+      if (f.sha !== view.quote.drawing) return reload('This quote was just updated. Here is the current version.');
+      return draw(f).then(function (pages) {
+        if (n !== round) return;
+        drawing = pages;
+        var b = $('dwg'); b.innerHTML = ''; b.disabled = false;
+        pages.forEach(function (c) { b.appendChild(c); });
+        b.onclick = zoom;
+        if (pages.length > 1) $('dwgPages').textContent = pages.length + ' pages';
+      });
+    }).catch(function (e) {
+      if (n !== round) return;
+      console.error(e);
+      $('dwgLoad').textContent = 'The drawing didn\'t load. Tap to try again.';
+      var b = $('dwg'); b.disabled = false;
+      b.onclick = function () { b.disabled = true; $('dwgLoad').textContent = 'Loading the drawing…'; loadDrawing(n); };
+    });
+  }
+  function draw(f) {
+    var data = bytes(f.data);
+    if (f.type !== 'application/pdf') {
+      var img = new Image(); img.alt = 'Drawing'; img.src = URL.createObjectURL(new Blob([data], { type: f.type }));
+      return img.decode().then(function () { return [img]; });
+    }
+    var base = new URL('pdfjs/', location.href.split('#')[0]).href;
+    return import(base + 'pdf.min.js').then(function (lib) {
+      lib.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.js';
+      return lib.getDocument({ data: data, isEvalSupported: false, standardFontDataUrl: base + 'standard_fonts/' }).promise;
+    }).then(function (doc) {
+      var all = [];
+      for (var i = 1; i <= doc.numPages; i++) all.push(i);
+      return all.reduce(function (p, i) {
+        return p.then(function (out) {
+          return doc.getPage(i).then(function (page) {
+            var v1 = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: 2000 / Math.max(v1.width, v1.height) });
+            var c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+            c.setAttribute('role', 'img'); c.setAttribute('aria-label', 'Drawing, page ' + i);
+            return page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise.then(function () { out.push(c); return out; });
+          });
+        });
+      }, Promise.resolve([]));
+    });
+  }
+  function zoom() {
+    var b = $('dlgB'); b.innerHTML = '';
+    drawing.forEach(function (d) {
+      var c = document.createElement('canvas'); c.width = d.naturalWidth || d.width; c.height = d.naturalHeight || d.height;
+      c.getContext('2d').drawImage(d, 0, 0); b.appendChild(c);
+    });
+    dlg.showModal(); b.scrollTop = 0;
+  }
+  $('dlgX').onclick = function () { dlg.close(); };
+  dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
+
+  function reload(note) {
+    return call({ action: 'approvalGet' }).then(function (v) { show(v, note); scrollTo(0, 0); });
+  }
+  function fit(el) { el.style.fontSize = ''; if (el.scrollWidth > el.clientWidth) el.style.fontSize = Math.max(14, 62 * (el.clientWidth - 16) / el.scrollWidth) + 'px'; }
+
+  function approve(e) {
+    e.preventDefault();
+    var err = $('err'), go = $('go'), name = $('name').value.trim().replace(/\s+/g, ' '), email = $('email') ? $('email').value.trim() : '';
+    err.textContent = '';
+    if (view.quote.drawing && !drawing) { err.textContent = 'Please wait for the drawing to load, so you can see what you\'re approving.'; $('dwg').scrollIntoView({ block: 'center' }); return; }
+    if (!$('ok').checked) { err.textContent = 'Please tick "' + view.quote.check + '" first.'; $('ok').focus(); return; }
+    if (!/\S\s+\S/.test(name)) { err.textContent = 'Please type your first and last name.'; $('name').focus(); return; }
+    if ($('email') && !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email)) { err.textContent = 'Please check your email.'; $('email').focus(); return; }
+    go.disabled = true; go.textContent = 'Approving…';
+    call({ action: 'approve', name: name, email: email, check: true, print: view.print }).then(function (v) {
+      if (v.changed) { show(v, 'This quote was just updated. Please check the current version, then approve it.'); scrollTo(0, 0); return; }
+      show(v); if (v.state === 'approved') { done(true); finish(); }
+    }).catch(function (x) { err.textContent = said(x); go.disabled = false; go.textContent = 'Approve ' + usd(view.quote.price) + ' quote'; });
+  }
+
+  // the signature is saved by now; this has the sheet make the signed PDF and send the copies (it also does so by itself a minute later)
+  function finish() {
+    call({ action: 'approvalFinish' }).then(function (v) { if (v.state === 'approved') { view = v; copyButton(); } }).catch(function (e) { console.error(e); copyButton(true); });
+  }
+  function copyButton(late) {
+    var b = $('copy');
+    if (!b) return;
+    b.disabled = !view.copy;
+    b.textContent = view.copy ? 'Save your signed copy' : late ? 'Your copy is on its way by email' : 'Making your signed copy…';
+    b.onclick = function () { save('copy', 'Signed approval ' + view.quote.quote, b); };
+  }
+  function done(fresh) {
+    var q = view.quote; showBar(false);
+    $('star').parentNode.hidden = true;
+    main.innerHTML = '<div class="done"><img src="mascot.png" alt="Lucky Catalog 8 star with finger guns"><h1 tabindex="-1" id="dh">' + (fresh ? 'Approved.' : 'Already approved.') + '</h1><p>' +
+      (fresh ? 'Thank you. Your signed copy is on its way to ' + esc(view.email) + '.' : 'This quote is signed and locked. Nothing more to do here.') + '</p>' +
+      '<div class="rec"><div class="ink" id="ink2" aria-hidden="true">' + esc(view.name) + '</div><dl><div><dt>Signed by</dt><dd>' + esc(view.name) + '</dd></div><div><dt>When</dt><dd>' + esc(view.when) + '</dd></div><div><dt>Quote</dt><dd>' + esc(q.quote) + ', ' + esc(q.job) + ', ' + usd(q.price) + '</dd></div></dl></div>' +
+      '<button class="go plain" id="copy" type="button"></button><p class="err" id="err" role="alert"></p>' +
+      (fresh ? '<section class="next"><h2>What\'s next</h2><ul>' + (q.deposit > 0 ? '<li><b>Pay the ' + usd(q.deposit) + (q.deposit >= q.price ? '' : ' deposit') + '</b><span>Details are on your quote</span></li>' : '') +
+        (view.details ? '<li><b><a href="' + esc(view.details) + '">Add your billing details</a></b><span>So your invoice reaches you</span></li>' : '') +
+        '<li><b>Work gets scheduled</b><span>Brent will be in touch</span></li></ul></section>' : '') + '</div>';
+    copyButton(!fresh);
+    fit($('ink2'));
+    if (fresh) { scrollTo(0, 0); $('dh').focus({ preventScroll: true }); }
+  }
+  function save(which, name, b) {
+    var label = b.textContent; b.disabled = true; b.textContent = 'Getting it…';
+    call({ action: 'approvalFile', which: which }).then(function (f) {
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([bytes(f.data)], { type: f.type }));
+      a.download = name + ({ 'application/pdf': '.pdf', 'image/png': '.png', 'image/jpeg': '.jpg' }[f.type] || '');
+      document.body.appendChild(a); a.click(); a.remove();
+    }).catch(function (e) { if ($('err')) $('err').textContent = said(e); }).then(function () { b.disabled = false; b.textContent = label; });
+  }
+  function showBar(on) {
+    if (seen) seen.disconnect();
+    bar.classList.add('off');
+    if (!on) return;
+    seen = new IntersectionObserver(function (x) { bar.classList.toggle('off', x[0].isIntersecting || x[0].boundingClientRect.top < 0); });
+    seen.observe($('sign'));
+  }
+  // not a real link: the address has to keep this quote's key
+  $('barGo').onclick = function (e) { e.preventDefault(); $('sign').scrollIntoView(); $('ok').focus({ preventScroll: true }); };
+
+  // ---- Brent's own page: add the scope to a quote made on Jobo ----
+  function scope(v) {
+    var q = v.quote;
+    if (v.state === 'unknown') return stop('This link doesn\'t work.', 'Open it again from the "Add the scope" email.');
+    if (v.state === 'done') return stop('Already approved.', esc(q.quote) + ' is signed, so its scope can\'t change. Make a new quote or a change order.');
+    if (v.state === 'replaced') return stop('This quote is closed.', esc(q.quote) + ' is marked replaced or declined.');
+    main.innerHTML = '<div class="hero"><p class="who">Only for you, Brent. ' + esc(q.quote) + ' for ' + esc(q.client) + '</p><h1>' + esc(q.job) + '</h1><div class="price"><span class="b">' + usd(q.price) + '</span><span>Total</span></div></div>' +
+      '<section><form id="f"><label class="b" for="scope">Scope</label><p class="sub">What\'s included, one thing per line. The client sees and signs this. Say what\'s not included too.</p>' +
+      '<textarea id="scope" maxlength="3000"></textarea><button class="go" id="go" style="margin-top:14px">Finish the quote</button><p class="err" id="err" role="alert"></p></form></section>';
+    $('scope').value = q.scope || '';
+    if (q.scope) $('go').textContent = 'Update the quote';
+    $('f').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var go = $('go'), label = go.textContent, text = $('scope').value.trim();
+      $('err').textContent = '';
+      if (!text) { $('err').textContent = 'Add at least one line.'; return; }
+      go.disabled = true; go.textContent = 'Making the quote…';
+      call({ action: 'approvalScope', scope: text }).then(function (r) {
+        if (!r.saved) return scope(r);
+        stop('Quote ready.', 'The draft to ' + esc(q.client) + ' is in Gmail with the approval link in it, and I emailed you the PDF to check. Nothing was sent. To change the scope, open this link again.');
+        scrollTo(0, 0);
+      }).catch(function (x) { $('err').textContent = said(x); go.disabled = false; go.textContent = label; });
+    });
+  }
+
+  function start() {
+    if (!key) return show({ state: 'unknown' });
+    call({ action: own ? 'approvalScope' : 'approvalGet' }).then(own ? scope : function (v) { show(v); }).catch(function (e) {
+      stop('That didn\'t load.', esc(said(e)) + '<button class="go plain" id="again">Try again</button>');
+      $('again').onclick = function () { main.innerHTML = '<p class="wait">Opening your quote…</p>'; start(); };
+    });
+  }
+  addEventListener('hashchange', function () { location.reload(); });
+  start();
+})();
+</script>
+</body>
+</html>

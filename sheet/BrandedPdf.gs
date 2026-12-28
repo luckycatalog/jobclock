@@ -284,12 +284,16 @@ function lc8DocPdf_(jsPDF, assets, spec, biz) {
   }
   if (spec.notes) sections.push(['NOTES', spec.notes]);
   sections.forEach(function (s) {
+    // a long scope carries on over the page instead of running off it
+    var room = function (need) { if (y - need < 0.9 * INCH) { doc.addPage('letter'); y = H - 0.95 * INCH; } };
+    room(0.4 * INCH);
     fill(GREY);
     spaced(s[0], L, y, REG, 8.5, 1.2);
     fill(INK);
     wrap(s[1], REG, 10, R - L).forEach(function (l) {
+      room(0.18 * INCH);
       y -= 0.18 * INCH;
-      font(REG, 10);
+      font(REG, 10); fill(INK);
       draw(L, y, l);
     });
     y -= 0.34 * INCH;
@@ -299,7 +303,10 @@ function lc8DocPdf_(jsPDF, assets, spec, biz) {
   if (spec.qr && spec.qr.modules && spec.qr.modules.length) {
     var mods = spec.qr.modules, n = mods.length, size = 0.95 * INCH, cell = size / n;
     var top = y + 0.1 * INCH;
-    if (top - size < 0.85 * INCH) top = 0.85 * INCH + size;
+    if (top - size < 0.85 * INCH) {
+      // a little short of room: sit on the footer. more than that: next page
+      if (y < 1.7 * INCH && spec.scope_notes) { doc.addPage('letter'); top = H - 0.75 * INCH; } else top = 0.85 * INCH + size;
+    }
     fill(INK);
     mods.forEach(function (row, r) {
       for (var c = 0; c < n; c++) if (row.charAt(c) === '1') doc.rect(L + c * cell, k.Y(top - r * cell), cell + 0.05, cell + 0.05, 'F');
@@ -310,6 +317,7 @@ function lc8DocPdf_(jsPDF, assets, spec, biz) {
     fill(INK);
     wrap(spec.qr.text || '', REG, 10, R - tx).forEach(function (l) { ty -= 0.18 * INCH; font(REG, 10); draw(tx, ty, l); });
     if (spec.qr.url) { ty -= 0.2 * INCH; fill(GREY); font(REG, 9); draw(tx, ty, spec.qr.url); }
+    if (spec.qr.link) doc.link(L, k.Y(top), R - L, size, { url: spec.qr.link });
     y = top - size - 0.3 * INCH;
   }
 
@@ -330,6 +338,82 @@ function lc8DocPdf_(jsPDF, assets, spec, biz) {
     });
   }
 
+  return new Uint8Array(doc.output('arraybuffer'));
+}
+
+/**
+ * The signed record of a quote approved on the approval page (Code.gs finishApproval_).
+ *   s: { number, date, content: { quote, client, job, price, deposit, scope, check, terms, pdf, drawing }, name, when, print }
+ */
+function lc8ApprovalPdf_(jsPDF, assets, s, biz) {
+  var k = lc8Kit_(jsPDF, assets, biz), doc = k.doc, INCH = k.INCH, REG = k.REG, BOLD = k.BOLD, c = s.content;
+  var L = 0.75 * INCH, R = k.W - 0.75 * INCH, MID = k.W / 2 + 0.3 * INCH;
+  doc.setProperties({ title: 'Signed approval ' + s.number + ' - ' + k.BIZ.business_name, author: k.BIZ.owner });
+  var y = k.header(assets.mascot) - 0.5 * INCH;
+  var room = function (need) { if (y - need < 0.8 * INCH) { doc.addPage('letter'); y = k.H - 0.95 * INCH; } };
+  var label = function (t, x) { k.fill(k.GREY); k.spaced(t, x, y, REG, 8.5, 1.2); };
+  k.fill(k.INK);
+  k.spaced('APPROVAL', L, y, BOLD, 24, 2.5);
+  var my = y + 0.12 * INCH;
+  [['No.', s.number], ['Quote', c.quote], ['Signed', k.niceDate(s.date)]].forEach(function (kv) {
+    k.font(REG, 9); k.fill(k.GREY);
+    k.draw(R - 2.6 * INCH, my, kv[0].toUpperCase());
+    k.fill(k.INK); k.font(BOLD, 10);
+    k.drawRight(R, my, kv[1], BOLD, 10);
+    my -= 0.2 * INCH;
+  });
+  y = my - 0.2 * INCH;
+  label('CLIENT', L); label('JOB', MID);
+  y -= 0.2 * INCH;
+  var a = k.wrap(c.client, BOLD, 11, MID - L - 12), b = k.wrap(c.job, BOLD, 11, R - MID);
+  k.fill(k.INK); k.font(BOLD, 11);
+  for (var i = 0; i < Math.max(a.length, b.length); i++) {
+    if (i) y -= 0.18 * INCH;
+    if (a[i]) k.draw(L, y, a[i]);
+    if (b[i]) k.draw(MID, y, b[i]);
+  }
+  y -= 0.36 * INCH;
+  var section = function (t, text) {
+    room(0.4 * INCH);
+    label(t, L);
+    k.wrap(text, REG, 10, R - L).forEach(function (l) {
+      room(0.18 * INCH);
+      y -= 0.18 * INCH;
+      k.fill(k.INK); k.font(REG, 10);
+      k.draw(L, y, l);
+    });
+    y -= 0.3 * INCH;
+  };
+  section('SCOPE APPROVED', c.scope);
+  section('PRICE APPROVED', k.money(c.price) + ' total.' + (!(c.deposit > 0) ? '' : c.deposit >= c.price ? ' Payment in full required.' : ' Deposit required: ' + k.money(c.deposit) + '. It comes off the final invoice.'));
+  section('WHAT THEY AGREED TO', 'Checked: "' + c.check + '"\n"' + c.terms + '"');
+  room(1.9 * INCH);
+  k.stroke(k.INK, 1.4);
+  k.line(L, y + 0.08 * INCH, R, y + 0.08 * INCH);
+  y -= 0.16 * INCH;
+  label('SIGNED BY', L); label('WHEN', MID);
+  y -= 0.24 * INCH;
+  k.fill(k.INK);
+  var size = 14;
+  while (size > 8 && k.width(s.name, BOLD, size) > MID - L - 12) size -= 0.5;
+  k.font(BOLD, size); k.draw(L, y, s.name);
+  var when = k.wrap(s.when, BOLD, 10, R - MID);
+  when.forEach(function (l, i) { if (i) y -= 0.17 * INCH; k.font(BOLD, 10); k.draw(MID, y, l); });
+  y -= 0.18 * INCH;
+  k.fill(k.GREY); k.font(REG, 8.5);
+  k.draw(L, y, 'Signed electronically by typing their name.');
+  y -= 0.32 * INCH;
+  label('FINGERPRINTS (SHA-256)', L);
+  [['Approval', s.print], ['Quote', c.pdf], ['Drawing', c.drawing]].forEach(function (f) {
+    if (!f[1]) return;
+    y -= 0.17 * INCH;
+    k.fill(k.INK); k.font(REG, 8);
+    k.draw(L, y, f[0]); k.draw(L + 0.75 * INCH, y, f[1]);
+  });
+  y -= 0.18 * INCH;
+  k.font(REG, 8.5); k.fill(k.GREY);
+  k.draw(L, y, 'Codes made from the exact files that were approved. A changed file won\'t match its code.');
+  k.drawCentre(k.W / 2, 0.5 * INCH, 'Thank you.', REG, 9);
   return new Uint8Array(doc.output('arraybuffer'));
 }
 
